@@ -620,6 +620,14 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
           las partes que hicieron agentes distintos) y los corrige.
         </small>
         <label className="check">
+          <input type="checkbox" checked={s.chat_alerts} onChange={(e) => set("chat_alerts", e.target.checked)} />
+          El orquestador te avisa
+        </label>
+        <small className="muted">
+          Cuando termina un objetivo o algo falla, Colmena le pide al orquestador que te lo cuente y te proponga el siguiente
+          paso (en cuanto esté libre y no estés escribiendo). El resto de novedades las recibe con tu siguiente mensaje.
+        </small>
+        <label className="check">
           <input type="checkbox" checked={s.auto_install} onChange={(e) => set("auto_install", e.target.checked)} />
           Instalar al terminar
         </label>

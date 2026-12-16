@@ -75,6 +75,7 @@ export interface Settings {
   auto_install: boolean;
   install_cmd: string;
   play_cmd: string;
+  chat_alerts: boolean;
 }
 
 export interface Need {

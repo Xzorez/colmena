@@ -139,6 +139,9 @@ pub struct Settings {
     /// Shell command that opens the project to try it. Empty: detected (Godot: godot --path .).
     #[serde(default)]
     pub play_cmd: String,
+    /// The orchestrator chat tells the user about finished objectives and failures on its own.
+    #[serde(default = "yes")]
+    pub chat_alerts: bool,
 }
 
 impl Settings {
@@ -202,6 +205,7 @@ impl Default for Settings {
             auto_install: true,
             install_cmd: String::new(),
             play_cmd: String::new(),
+            chat_alerts: true,
         }
     }
 }

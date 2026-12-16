@@ -35,3 +35,10 @@ y les hace commit. Lo grande lo manda al equipo escribiendo JSON en `.colmena/in
 
 Mientras responde un mensaje (hooks UserPromptSubmit → Stop en `.colmena/run/orquestador.events`) Colmena
 no integra entregas, para no mezclar su trabajo a medias.
+
+## Novedades para el orquestador (0.10.0)
+
+Colmena apunta lo que pasa en el equipo en `.colmena/run/orquestador.novedades`; el hook UserPromptSubmit
+del chat lo añade a tu siguiente mensaje y lo vacía. Lo importante (objetivo terminado, tarea fallida, error del
+planificador o de la instalación) además hace que Colmena le escriba «Colmena: hay novedades importantes…»
+cuando está libre, ya respondió algo desde que arrancó y llevas 30 s sin escribir. Desactivable en Ajustes.

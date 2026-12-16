@@ -53,6 +53,12 @@ struct Inner {
     chat_started: Option<(Instant, bool)>,
     /// The game opened with the "Jugar" button.
     play: Option<std::process::Child>,
+    /// Something important happened that the orchestrator chat should tell the user about.
+    chat_alert_at: Option<Instant>,
+    /// Last time the user typed in the orchestrator chat.
+    chat_input_at: Option<Instant>,
+    /// The chat has answered a message since it started: no start-up dialog is on screen.
+    chat_ready: bool,
 }
 
 impl Inner {
@@ -100,6 +106,18 @@ impl Inner {
         let excess = self.log.len().saturating_sub(300);
         self.log.drain(..excess);
     }
+    /// Tells the orchestrator chat about something. It reads the notes with the user's next message;
+    /// with `alert`, Colmena also asks it to report them as soon as it is free.
+    fn chat_note(&mut self, text: impl AsRef<str>, alert: bool) {
+        let Some(p) = &self.project else { return };
+        let line = format!("- {} {}\n", chrono::Local::now().format("%H:%M"), text.as_ref());
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(chat_news(p)) {
+            let _ = f.write_all(line.as_bytes());
+        }
+        if alert && self.chat_alert_at.is_none() {
+            self.chat_alert_at = Some(Instant::now());
+        }
+    }
     fn dir(&self) -> Result<PathBuf> {
         self.project.clone().ok_or_else(|| anyhow!("No hay ningún proyecto abierto"))
     }
@@ -129,6 +147,11 @@ fn worktree(project: &Path, id: &str) -> PathBuf {
 fn run_dir(project: &Path) -> PathBuf {
     project.join(".colmena/run")
 }
+/// Pending news for the orchestrator chat, read and emptied by its UserPromptSubmit hook.
+fn chat_news(project: &Path) -> PathBuf {
+    run_dir(project).join(format!("{CHAT}.novedades"))
+}
+
 fn memory_path(project: &Path) -> PathBuf {
     project.join(".colmena/memory.md")
 }
@@ -460,6 +483,7 @@ impl Engine {
         let t = i.title(id);
         i.need(Some(id), "failed", format!("«{t}» ha fallado: {why}"));
         i.log(format!("Fallida: {t}: {why}"));
+        i.chat_note(format!("FALLÓ la tarea {id} «{t}»: {why}. Log: .colmena/run/{id}.log"), true);
         if i.landing.as_deref() == Some(id) {
             i.landing = None;
         }
@@ -544,6 +568,7 @@ impl Engine {
                         ));
                     }
                     i.log(format!("Orquestador: {} tareas en el tablero", tasks.len()));
+                    i.chat_note(format!("El planificador repartió «{}» en {} tareas", short(&objective, 100), tasks.len()), false);
                     i.save();
                 }
                 Err(err) => {
@@ -551,6 +576,7 @@ impl Engine {
                     i.planning = false;
                     i.need(None, "plan", format!("El orquestador no pudo planificar: {err:#}"));
                     i.log(format!("Orquestador: error: {err:#}"));
+                    i.chat_note(format!("El planificador NO pudo repartir «{}»: {err:#}", short(&objective, 100)), true);
                 }
             }
             e.emit();
@@ -562,6 +588,9 @@ impl Engine {
 
     pub fn pty_write(&self, id: &str, data: &str) {
         let mut i = self.lock();
+        if id == CHAT {
+            i.chat_input_at = Some(Instant::now());
+        }
         let mut woke = false;
         if let Some(live) = i.live.get_mut(id) {
             let _ = live.writer.write_all(data.as_bytes());
@@ -913,6 +942,10 @@ Reglas:\n\
                 let _ = k.kill();
             }
             i.set_status(id, Status::Landed, "Sin errores que corregir");
+            i.chat_note(format!("OBJETIVO TERMINADO: «{t}» no encontró errores que corregir"), true);
+            if i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled)) {
+                i.chat_note("Todas las tareas del tablero están terminadas", true);
+            }
             i.usage_queue.push(id.to_string());
             i.clear_needs(id);
             i.log(format!("{t}: sin errores que corregir"));
@@ -929,8 +962,10 @@ Reglas:\n\
         i.set_status(id, Status::Waiting, "Espera tu respuesta");
         if dirty {
             i.need(Some(id), "stopped", format!("«{t}» se detuvo con cambios sin commit. Respóndele en su terminal o pulsa Entregar."));
+            i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
         } else {
             i.need(Some(id), "stopped", format!("«{t}» se detuvo y espera tu respuesta."));
+            i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
         }
         i.save();
         drop(i);
@@ -1004,8 +1039,12 @@ Reglas:\n\
             serde_json::json!([{ "hooks": [{ "type": "command",
                 "command": format!("printf '{kind}\\n' >> '{}'", events.display()) }] }])
         };
+        // Before each message the chat gets what happened in the team since the last one.
+        let news = chat_news(&project);
+        let read_news = news_hook(&events, &news);
         let hooks = serde_json::json!({ "hooks": {
-            "UserPromptSubmit": hook("busy"), "Stop": hook("stop"), "Notification": hook("notify") } });
+            "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": read_news }] }],
+            "Stop": hook("stop"), "Notification": hook("notify") } });
         let settings_file = run.join(format!("{CHAT}.settings.json"));
         fs::write(&settings_file, hooks.to_string())?;
         let mut args = vec![
@@ -1025,6 +1064,7 @@ Reglas:\n\
         {
             let mut i = self.lock();
             i.chat_busy = false;
+            i.chat_ready = false;
         }
         self.spawn_pty(CHAT, "claude", &args, &[], &project, Some(run.join(format!("{CHAT}.log"))))?;
         let mut i = self.lock();
@@ -1105,6 +1145,45 @@ Reglas:\n\
         taken
     }
 
+    /// Asks the orchestrator chat to report important news, once it is free and the user is not typing.
+    fn chat_alert(self: &Arc<Self>) {
+        let mut i = self.lock();
+        let Some(at) = i.chat_alert_at else { return };
+        if !i.board.settings.chat_alerts {
+            i.chat_alert_at = None;
+            return;
+        }
+        let quiet = |t: Option<Instant>, secs: u64| t.is_none_or(|t| t.elapsed() > Duration::from_secs(secs));
+        // Typing into a dialog (trust this folder, a permission) could answer it for the user:
+        // only once the chat has handled a message since it started.
+        let ready = i.live.contains_key(CHAT)
+            && i.chat_ready
+            && !i.chat_busy
+            && at.elapsed() > Duration::from_secs(8) // let related news gather into one message
+            && quiet(i.chat_input_at, 30)
+            && i.chat_started.is_some_and(|(t, _)| t.elapsed() > Duration::from_secs(15));
+        if !ready {
+            return;
+        }
+        i.chat_alert_at = None;
+        drop(i);
+        let e = self.clone();
+        thread::spawn(move || {
+            e.chat_type("Colmena: hay novedades importantes del equipo. Cuéntamelas en pocas líneas y, si hace falta, propón el siguiente paso (no empieces trabajo grande sin preguntarme).");
+            thread::sleep(Duration::from_millis(400));
+            e.chat_type("\r");
+        });
+        self.emit();
+    }
+
+    fn chat_type(&self, text: &str) {
+        let mut i = self.lock();
+        if let Some(live) = i.live.get_mut(CHAT) {
+            let _ = live.writer.write_all(text.as_bytes());
+            let _ = live.writer.flush();
+        }
+    }
+
     // ---------------------------------------------------------------- monitor
 
     fn monitor(self: &Arc<Self>) {
@@ -1136,11 +1215,14 @@ Reglas:\n\
                 let path = run_dir(&project).join(format!("{id}.events"));
                 if id == CHAT {
                     let Some(live) = i.live.get_mut(&id) else { continue };
+                    // Interrupted with Esc, Claude never sends Stop: a silent chat is not working.
+                    let silent = live.last_output.elapsed() > Duration::from_secs(60);
                     if let Ok(data) = fs::read(&path) {
                         if (data.len() as u64) > live.events_offset {
                             let new = String::from_utf8_lossy(&data[live.events_offset as usize..]).into_owned();
                             live.events_offset = data.len() as u64;
                             for ev in new.lines() {
+                                i.chat_ready = true;
                                 let busy = ev == "busy";
                                 if (ev == "busy" || ev == "stop") && i.chat_busy != busy {
                                     i.chat_busy = busy;
@@ -1148,6 +1230,10 @@ Reglas:\n\
                                 }
                             }
                         }
+                    }
+                    if silent && i.chat_busy {
+                        i.chat_busy = false;
+                        changed = true;
                     }
                     continue;
                 }
@@ -1195,6 +1281,7 @@ Reglas:\n\
         if self.reap_play() {
             changed = true;
         }
+        self.chat_alert();
         for id in stops {
             self.evaluate(&id, false);
         }
@@ -1695,6 +1782,14 @@ Reglas:\n\
         i.usage_queue.push(id.to_string());
         i.clear_needs(id);
         i.log(format!("Integrada en {main}: {}", task.title));
+        if task.final_review {
+            i.chat_note(format!("OBJETIVO TERMINADO: se integró «{}», con sus correcciones", task.title), true);
+        } else {
+            i.chat_note(format!("Integrada la tarea {id} «{}»", task.title), false);
+        }
+        if i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled)) {
+            i.chat_note("Todas las tareas del tablero están terminadas", true);
+        }
         i.save();
         drop(i);
         let wt = worktree(project, id);
@@ -1819,6 +1914,7 @@ Reglas:\n\
             let mut i = e.lock();
             if ok {
                 i.log(format!("Instalado: {name}"));
+                i.chat_note(format!("Colmena instaló {name} con lo último integrado"), false);
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
                 i.need(None, "installed", format!("{name} está instalado con lo último que hizo el equipo."));
                 notify(&format!("{name} instalado"), "El equipo terminó y Colmena lo ha instalado.");
@@ -1827,6 +1923,7 @@ Reglas:\n\
                 i.board.installed_head.clear();
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
                 i.log(format!("Falló la instalación de {name}"));
+                i.chat_note(format!("FALLÓ la instalación de {name}:\n{}", tail(&strip_ansi(&text), 800)), true);
                 i.need(None, "install", format!("No se pudo instalar {name}:\n{}", tail(&strip_ansi(&text), 1500)));
                 notify(&format!("No se pudo instalar {name}"), "Mira el aviso en Colmena.");
             }
@@ -1846,6 +1943,7 @@ Reglas:\n\
             let a = t.attempts;
             let title = t.title.clone();
             i.log(format!("Devuelta ({a}/{max}): {title}: {reason}"));
+            i.chat_note(format!("Devuelta a su agente ({a}/{max}) la tarea {id} «{title}»: {reason}"), false);
             (i.project.clone(), a, max, title)
         };
         let Some(project) = project else { return };
@@ -2057,6 +2155,17 @@ fn play_command(project: &Path, s: &Settings) -> Option<String> {
     None
 }
 
+/// UserPromptSubmit hook of the chat: marks it busy and prints (then empties) the pending news,
+/// which Claude Code adds to the message as context.
+fn news_hook(events: &Path, news: &Path) -> String {
+    format!(
+        "printf 'busy\\n' >> '{ev}'; f='{news}'; if [ -s \"$f\" ]; then mv \"$f\" \"$f.leyendo\"; \
+echo 'Novedades de Colmena (el equipo) desde el último mensaje:'; cat \"$f.leyendo\"; rm -f \"$f.leyendo\"; fi; true",
+        ev = events.display(),
+        news = news.display(),
+    )
+}
+
 /// Instructions for the always-open orchestrator chat.
 fn chat_prompt() -> String {
     "Eres el ORQUESTADOR de Colmena para este proyecto, en una conversación permanente con el usuario (habla español). \
@@ -2076,6 +2185,10 @@ recoge en un segundo. Dos formas:\n\
 repartirlo, pregunta al usuario.\n\n\
 Para saber cómo va el equipo lee .colmena/board.json (tareas, estado, notas) y el log en .colmena/run/<id>.log. La memoria \
 compartida del equipo está en .colmena/memory.md: léela y apunta ahí las decisiones y convenciones importantes.\n\
+Antes de cada mensaje Colmena puede añadir «Novedades de Colmena»: lo que pasó en el equipo (integraciones, fallos, \
+objetivos terminados). Úsalas para responder con el estado real. Cuando el mensaje sea «Colmena: hay novedades importantes…», \
+lo envía Colmena por el usuario: resume en pocas líneas qué terminó o falló, y propone el siguiente paso (reintentar, \
+arreglarlo tú si es pequeño, un objetivo nuevo…) sin empezar trabajo grande hasta que el usuario lo apruebe.\n\
 No hagas push, ni pull requests, ni tags, ni despliegues. No modifiques .colmena/board.json a mano."
         .to_string()
 }
@@ -2170,6 +2283,24 @@ mod routing_tests {
         assert_eq!(play_command(&dir, &s).as_deref(), Some("godot --path ."));
         s.play_cmd = "  ./mi-juego  ".into();
         assert_eq!(play_command(&dir, &s).as_deref(), Some("./mi-juego"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn news_hook_prints_and_empties_the_news() {
+        let dir = std::env::temp_dir().join(format!("colmena-news-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (ev, news) = (dir.join("ev"), dir.join("nov"));
+        let run = || Command::new("sh").args(["-c", &news_hook(&ev, &news)]).output().unwrap();
+        let out = run();
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty(), "no news, no output");
+        fs::write(&news, "- 19:00 Integrada la tarea t3\n").unwrap();
+        let out = String::from_utf8(run().stdout).unwrap();
+        assert!(out.starts_with("Novedades de Colmena"));
+        assert!(out.contains("Integrada la tarea t3"));
+        assert!(!news.exists());
+        assert_eq!(fs::read_to_string(&ev).unwrap(), "busy\nbusy\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

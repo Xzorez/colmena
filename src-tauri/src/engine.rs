@@ -51,6 +51,8 @@ struct Inner {
     chat_busy: bool,
     /// When the chat process started and whether it resumed an old session.
     chat_started: Option<(Instant, bool)>,
+    /// The game opened with the "Jugar" button.
+    play: Option<std::process::Child>,
 }
 
 impl Inner {
@@ -198,6 +200,8 @@ impl Engine {
             live: i.live.keys().cloned().collect(),
             log: i.log.clone(),
             chat_busy: i.chat_busy,
+            play_cmd: i.project.as_deref().and_then(|p| play_command(p, &i.board.settings)),
+            playing: i.play.is_some(),
         }
     }
 
@@ -1188,6 +1192,9 @@ Reglas:\n\
         if self.read_inbox() {
             changed = true;
         }
+        if self.reap_play() {
+            changed = true;
+        }
         for id in stops {
             self.evaluate(&id, false);
         }
@@ -1697,6 +1704,63 @@ Reglas:\n\
         self.maybe_install(project, false);
     }
 
+    // ------------------------------------------------------------------- play
+
+    /// Opens the project's main checkout to try it: the latest integrated work.
+    pub fn play(&self) -> Result<()> {
+        let mut i = self.lock();
+        let project = i.dir()?;
+        if i.play.is_some() {
+            bail!("El juego ya está abierto");
+        }
+        let cmd = play_command(&project, &i.board.settings)
+            .ok_or_else(|| anyhow!("No sé cómo abrir este proyecto: pon el comando en Ajustes → «Comando para jugar»"))?;
+        let log = fs::File::create(run_dir(&project).join("jugar.log"))?;
+        use std::os::unix::process::CommandExt;
+        let child = Command::new("sh")
+            .args(["-c", &format!("exec {cmd}")])
+            .current_dir(&project)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .process_group(0)
+            .spawn()
+            .with_context(|| format!("no se pudo ejecutar «{cmd}»"))?;
+        i.play = Some(child);
+        i.log(format!("Jugar: {cmd}"));
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    /// Closes the game opened with "Jugar" (and anything it started).
+    pub fn stop_play(&self) {
+        let mut i = self.lock();
+        if let Some(mut child) = i.play.take() {
+            let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", child.id())]).status();
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        drop(i);
+        self.emit();
+    }
+
+    /// Notices when the game was closed from its own window. Returns true if it was.
+    fn reap_play(&self) -> bool {
+        let mut i = self.lock();
+        let ended = match i.play.as_mut() {
+            Some(c) => c.try_wait().map(|s| s.is_some()).unwrap_or(true),
+            None => false,
+        };
+        if ended {
+            let code = i.play.take().and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
+            if code.is_some_and(|c| c != 0) {
+                i.log(format!("Jugar: el juego terminó con error ({}); mira .colmena/run/jugar.log", code.unwrap_or(-1)));
+            }
+        }
+        ended
+    }
+
     /// Installs now, even if some task is still open.
     pub fn install_now(self: &Arc<Self>) -> Result<()> {
         let project = self.lock().dir()?;
@@ -1979,6 +2043,20 @@ Si no encuentras nada que corregir, no cambies nada y termina."
 }
 
 /// Maps whatever the planner wrote to "easy", "medium" or "hard" ("" if unknown).
+/// How to open a project to try it: the setting, or what the project looks like.
+fn play_command(project: &Path, s: &Settings) -> Option<String> {
+    if !s.play_cmd.trim().is_empty() {
+        return Some(s.play_cmd.trim().to_string());
+    }
+    if project.join("project.godot").exists() {
+        return Some("godot --path .".into());
+    }
+    if project.join("jugar.sh").exists() {
+        return Some("./jugar.sh".into());
+    }
+    None
+}
+
 /// Instructions for the always-open orchestrator chat.
 fn chat_prompt() -> String {
     "Eres el ORQUESTADOR de Colmena para este proyecto, en una conversación permanente con el usuario (habla español). \
@@ -2081,6 +2159,19 @@ Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn play_command_detects_godot() {
+        let dir = std::env::temp_dir().join(format!("colmena-play-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut s = Settings::default();
+        assert_eq!(play_command(&dir, &s), None);
+        fs::write(dir.join("project.godot"), "").unwrap();
+        assert_eq!(play_command(&dir, &s).as_deref(), Some("godot --path ."));
+        s.play_cmd = "  ./mi-juego  ".into();
+        assert_eq!(play_command(&dir, &s).as_deref(), Some("./mi-juego"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn chat_prompt_explains_the_inbox() {

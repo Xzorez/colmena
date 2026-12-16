@@ -136,6 +136,9 @@ pub struct Settings {
     /// Shell command that installs the project. Empty: ./instalar.sh, if the project has one.
     #[serde(default)]
     pub install_cmd: String,
+    /// Shell command that opens the project to try it. Empty: detected (Godot: godot --path .).
+    #[serde(default)]
+    pub play_cmd: String,
 }
 
 impl Settings {
@@ -198,6 +201,7 @@ impl Default for Settings {
             final_review: true,
             auto_install: true,
             install_cmd: String::new(),
+            play_cmd: String::new(),
         }
     }
 }
@@ -271,4 +275,8 @@ pub struct Snapshot {
     pub log: Vec<LogLine>,
     /// The orchestrator chat is working on a message (between prompt and stop).
     pub chat_busy: bool,
+    /// The command the "Jugar" button would run, or None if Colmena cannot tell how.
+    pub play_cmd: Option<String>,
+    /// The game opened with "Jugar" is still running.
+    pub playing: bool,
 }

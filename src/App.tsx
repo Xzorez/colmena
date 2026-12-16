@@ -151,6 +151,19 @@ export default function App() {
           </button>
         )}
         <div className="spacer" />
+        {snap.playing ? (
+          <button className="pill" onClick={() => run(api.stopPlay())} title="Cierra el juego abierto con «Jugar»">
+            ■ Cerrar juego
+          </button>
+        ) : (
+          <button
+            className="pill play"
+            onClick={() => run(api.play())}
+            title={snap.play_cmd ? `Abre lo último integrado: ${snap.play_cmd}` : "Pon en Ajustes el comando para jugar"}
+          >
+            ▶ Jugar
+          </button>
+        )}
         {!snap.board.paused && !snap.board.night && (
           <button className="ghost" onClick={() => run(api.setPaused(true))} title="No arrancar tareas nuevas">
             Pausar
@@ -623,6 +636,11 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
         <button className="mini" onClick={() => run(api.installNow())}>
           Instalar ahora
         </button>
+        <label>
+          Comando para jugar
+          <input placeholder="vacío: godot --path . en proyectos de Godot, o ./jugar.sh" value={s.play_cmd} onChange={(e) => set("play_cmd", e.target.value)} />
+          <small>Lo que abre el botón «Jugar», en la rama principal: siempre lo último integrado.</small>
+        </label>
         <label>
           Comprobación tras cada integración
           <input placeholder="npm test   (vacío: sin comprobación)" value={s.check_cmd} onChange={(e) => set("check_cmd", e.target.value)} />

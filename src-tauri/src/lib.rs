@@ -177,6 +177,16 @@ fn pty_snapshot(engine: Eng, id: String) -> String {
 }
 
 #[tauri::command]
+fn play(engine: Eng) -> Result<(), String> {
+    engine.play().map_err(err)
+}
+
+#[tauri::command]
+fn stop_play(engine: Eng) {
+    engine.stop_play()
+}
+
+#[tauri::command]
 fn chat_start(engine: Eng, fresh: bool) -> Result<(), String> {
     engine.chat_start(fresh).map_err(err)
 }
@@ -280,6 +290,8 @@ pub fn run() {
             pty_resize,
             pty_snapshot,
             chat_start,
+            play,
+            stop_play,
             read_memory,
             write_memory
         ])

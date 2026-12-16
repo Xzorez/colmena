@@ -74,6 +74,7 @@ export interface Settings {
   final_review: boolean;
   auto_install: boolean;
   install_cmd: string;
+  play_cmd: string;
 }
 
 export interface Need {
@@ -102,6 +103,8 @@ export interface Snapshot {
   live: string[];
   log: { at: number; text: string }[];
   chat_busy: boolean;
+  play_cmd: string | null;
+  playing: boolean;
 }
 
 export const api = {
@@ -134,6 +137,8 @@ export const api = {
   reports: () => invoke<string[]>("reports"),
   readReport: (path: string) => invoke<string>("read_report", { path }),
   ollamaModels: () => invoke<string[]>("ollama_models"),
+  play: () => invoke("play"),
+  stopPlay: () => invoke("stop_play"),
   chatStart: (fresh: boolean) => invoke("chat_start", { fresh }),
   readMemory: () => invoke<string>("read_memory"),
   writeMemory: (text: string) => invoke("write_memory", { text }),

@@ -188,8 +188,18 @@ async fn asset_data(engine: Eng<'_>, name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn asset_generate(engine: Eng, kind: String, prompt: String, path: String, opts: Vec<String>) -> Result<(), String> {
-    engine.asset_generate(&kind, &prompt, &path, opts).map_err(err)
+fn asset_generate(engine: Eng, kind: String, prompt: String, path: String, opts: Vec<String>, tag: Option<String>) -> Result<(), String> {
+    engine.asset_generate(&kind, &prompt, &path, opts, tag).map_err(err)
+}
+
+#[tauri::command]
+fn balance_test(engine: Eng) -> Result<String, String> {
+    engine.balance_test().map_err(err)
+}
+
+#[tauri::command]
+fn asset_batch(engine: Eng, kind: String, jobs: Vec<engine::AssetJob>, opts: Vec<String>) -> Result<(), String> {
+    engine.asset_batch(&kind, jobs, opts).map_err(err)
 }
 
 #[tauri::command]
@@ -347,6 +357,8 @@ pub fn run() {
             assets_list,
             asset_data,
             asset_generate,
+            asset_batch,
+            balance_test,
             asset_style,
             capture,
             pizarra_read,

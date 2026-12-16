@@ -32,7 +32,7 @@ export interface CardProps {
   update: (patch: Partial<Item>) => void;
   boards: Record<string, Board>;
   openBoard: (id: string) => void;
-  openModel: (glb: string) => void;
+  openModel: (glb: string, from?: "galeria" | "pizarra") => void;
   openImage: (from: "galeria" | "pizarra" | undefined, name: string) => void;
   renderChild: (id: string) => ReactNode;
 }
@@ -72,7 +72,23 @@ function AutoText({ value, onChange, onDone, placeholder, className }: {
   );
 }
 
-function Nota({ it, editing, setEditing, update }: CardProps) {
+function Nota(p: CardProps) {
+  return (
+    <>
+      <NotaText {...p} />
+      {p.it.generating && (
+        <div className="pz-generating">
+          <span className="pz-spin" /> Generando {p.it.genKind === "3d" ? "modelo 3D (1-2 min)" : "imagen (~20 s)"}…
+          <button className="mini ghost" title="Dejar de esperarla" onMouseDown={(e) => e.stopPropagation()} onClick={() => p.update({ generating: undefined })}>
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function NotaText({ it, editing, setEditing, update }: CardProps) {
   if (editing)
     return (
       <AutoText
@@ -241,14 +257,14 @@ function Imagen({ it, openImage }: CardProps) {
 }
 
 function Modelo({ it, openModel, openImage }: CardProps) {
-  const url = useFile("galeria", it.file);
+  const url = useFile(it.from ?? "galeria", it.file);
   return (
-    <div className="pz-image pz-model" onDoubleClick={(e) => (e.stopPropagation(), it.file && openImage("galeria", it.file))}>
+    <div className="pz-image pz-model" onDoubleClick={(e) => (e.stopPropagation(), it.file && openImage(it.from ?? "galeria", it.file))}>
       {url ? <img src={url} draggable={false} /> : <span className="muted small">sin vista previa</span>}
       <div className="pz-caption">
         <span>{it.title}</span>
         {it.glb && (
-          <button className="mini" onMouseDown={(e) => e.stopPropagation()} onClick={() => openModel(it.glb!)}>
+          <button className="mini" onMouseDown={(e) => e.stopPropagation()} onClick={() => openModel(it.glb!, it.glbFrom)}>
             Girar 3D
           </button>
         )}

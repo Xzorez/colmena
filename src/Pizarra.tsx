@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, Asset, onSnapshot } from "./api";
+import { listen } from "@tauri-apps/api/event";
+import { api, Asset, CHAT, onSnapshot } from "./api";
 import { CardBody, fileUrl, useFile } from "./pizarra/Cards";
 import {
-  Board, COLORS, Data, emptyBoard, Item, Kind, KIND_LABEL, LINE_COLORS, Link, newItem, parseData, ROOT, searchText,
+  applyOp, Board, cardsText, COLORS, Data, Op, promptText, emptyBoard, Item, Kind, KIND_LABEL, LINE_COLORS, Link, newItem, parseData, ROOT, searchText,
   subBoards, uid,
 } from "./pizarra/model";
 import "./Pizarra.css";
@@ -77,7 +78,9 @@ export default function Pizarra({ active }: { active: boolean }) {
   const [search, setSearch] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
   const [gallery, setGallery] = useState<Asset[]>([]);
-  const [viewer, setViewer] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ glb: string; from?: "galeria" | "pizarra" } | null>(null);
+  const [news, setNews] = useState<{ board: string; name: string } | null>(null);
+  const [send, setSend] = useState<string | null>(null);
   const [big, setBig] = useState<{ from: "galeria" | "pizarra" | undefined; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -166,6 +169,57 @@ export default function Pizarra({ active }: { active: boolean }) {
       un.then((f) => f());
     };
   }, [load]);
+
+  // Boards Claude builds with colmena-pizarra arrive while the tab is open: add them (undoable).
+  useEffect(() => {
+    const un = listen<Op>("pizarra-op", (e) => {
+      if (!dataRef.current) return;
+      change(applyOp(dataRef.current, e.payload));
+      const created = Object.entries(e.payload.boards).find(([, b]) => b.name);
+      if (created) setNews({ board: created[0], name: created[1].name! });
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, [change]);
+
+  // Images and models asked for from a note: when they reach the gallery, put them next to it, joined.
+  useEffect(() => {
+    const d = dataRef.current;
+    if (!d || !gallery.length) return;
+    let next = d;
+    for (const [bid, b] of Object.entries(d.boards)) {
+      for (const it of b.items) {
+        const a = it.generating && gallery.find((g) => g.etiqueta === it.generating);
+        if (!a) continue;
+        const card = fromAsset(a, { x: 0, y: 0 })[0];
+        const placed = { ...card, x: it.x + it.w + 80, y: it.y };
+        const nb = next.boards[bid];
+        next = {
+          ...next,
+          boards: {
+            ...next.boards,
+            [bid]: {
+              ...nb,
+              items: [...nb.items.map((x) => (x.id === it.id ? { ...x, generating: undefined, genKind: undefined } : x)), placed],
+              links: [...nb.links, { id: uid(), from: it.id, to: placed.id }],
+            },
+          },
+        };
+      }
+    }
+    if (next !== d) change(next);
+  }, [gallery, change]);
+
+  const generate = (it: Item, kind: "imagen" | "3d") => {
+    const prompt = promptText(it.text ?? "");
+    if (!prompt) return setError("Escribe en la nota qué quieres generar.");
+    const tag = `pz-${uid()}`;
+    api
+      .assetGenerate({ kind, prompt, path: "", opts: kind === "imagen" ? ["--tam", "1024x1024"] : ["--caras", "6000"], tag })
+      .then(() => updateItem(it.id, { generating: tag, genKind: kind }))
+      .catch((e) => setError(String(e)));
+  };
 
   // Autosave, a moment after the last change.
   useEffect(() => {
@@ -467,6 +521,15 @@ export default function Pizarra({ active }: { active: boolean }) {
     const z = Math.min(1.5, Math.max(0.15, Math.min((s.width - 120) / (maxX - minX || 1), (s.height - 120) / (maxY - minY || 1))));
     setView({ x: (s.width - (maxX - minX) * z) / 2 - minX * z, y: (s.height - (maxY - minY) * z) / 2 - minY * z, z });
   };
+
+  // Frame the whole board once its cards are measured (boards Claude builds are bigger than the screen).
+  const fitNext = useRef(false);
+  useEffect(() => {
+    if (fitNext.current && Object.keys(geo).length) {
+      fitNext.current = false;
+      fit();
+    }
+  });
 
   const focusOn = (bid: string, id: string) => {
     const d = dataRef.current!;
@@ -855,7 +918,7 @@ export default function Pizarra({ active }: { active: boolean }) {
         update={(patch) => updateItem(it.id, patch)}
         boards={data.boards}
         openBoard={openBoard}
-        openModel={setViewer}
+        openModel={(glb, from) => setViewer({ glb, from })}
         openImage={(from, name) => setBig({ from, name })}
         renderChild={(id) => {
           const c = byId.get(id);
@@ -906,6 +969,21 @@ export default function Pizarra({ active }: { active: boolean }) {
             <button className="mini" onClick={() => setEditing(one.id)}>
               {one.kind === "tablero" ? "Renombrar" : "Editar"}
             </button>
+            {one.kind === "nota" && !one.generating && (
+              <>
+                <button className="mini" title="Dibuja lo que dice la nota y lo pone al lado" onClick={() => generate(one, "imagen")}>
+                  Generar imagen
+                </button>
+                <button className="mini" title="Modela en 3D lo que dice la nota (1-2 min)" onClick={() => generate(one, "3d")}>
+                  Generar 3D
+                </button>
+              </>
+            )}
+            {one.kind !== "tablero" && (
+              <button className="mini" onClick={() => setSend(cardsText(board, [one.id]))}>
+                Repartir…
+              </button>
+            )}
             {one.kind === "tablero" && one.board && (
               <button className="mini" onClick={() => openBoard(one.board!)}>
                 Abrir
@@ -919,6 +997,9 @@ export default function Pizarra({ active }: { active: boolean }) {
         {selected.length > 1 && (
           <div className="pz-bar">
             <span className="muted small">{selected.length} tarjetas</span>
+            <button className="mini" onClick={() => setSend(cardsText(board, selected))}>
+              Repartir…
+            </button>
             <button className="mini" onClick={duplicate}>
               Duplicar
             </button>
@@ -1115,7 +1196,68 @@ export default function Pizarra({ active }: { active: boolean }) {
         </div>
       )}
 
-      {viewer && <ModelViewer glb={viewer} onClose={() => setViewer(null)} />}
+      {viewer && <ModelViewer glb={viewer.glb} from={viewer.from} onClose={() => setViewer(null)} />}
+      {send !== null && (
+        <div className="pz-overlay" onMouseDown={() => setSend(null)}>
+          <div className="pz-send island" onMouseDown={(e) => e.stopPropagation()}>
+            <h3>Repartir al equipo</h3>
+            <p className="muted small">
+              Esto es lo que verán, sacado de las tarjetas. Retócalo si quieres: el orquestador lo divide en tareas y el equipo se
+              pone con ellas.
+            </p>
+            <textarea value={send} onChange={(e) => setSend(e.target.value)} rows={14} onKeyDown={(e) => e.stopPropagation()} />
+            <div className="row">
+              <button
+                className="ghost"
+                title="Lo escribe en el chat del orquestador, sin enviarlo, para que lo comentéis antes"
+                onClick={() => {
+                  api.ptyWrite(CHAT, "\x1b[200~" + "Ideas de la pizarra:\n\n" + send + "\x1b[201~").catch((e) => setError(String(e)));
+                  setSend(null);
+                }}
+              >
+                Hablarlo con el orquestador
+              </button>
+              <div className="spacer" />
+              <button className="ghost" onClick={() => setSend(null)}>
+                Cancelar
+              </button>
+              <button
+                className="primary"
+                disabled={!send.trim()}
+                onClick={() => {
+                  api
+                    .plan("Desde la pizarra del usuario:\n\n" + send.trim(), null)
+                    .then(() => setNews(null))
+                    .catch((e) => setError(String(e)));
+                  setSend(null);
+                }}
+              >
+                Repartir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {news && (
+        <div className="pz-news island">
+          <span>
+            Claude ha montado <b>«{news.name}»</b>
+          </span>
+          <button
+            className="mini"
+            onClick={() => {
+              fitNext.current = true;
+              openBoard(news.board);
+              setNews(null);
+            }}
+          >
+            Abrir
+          </button>
+          <button className="mini ghost" onClick={() => setNews(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {big && <BigImage from={big.from} name={big.name} onClose={() => setBig(null)} />}
       {error && (
         <div className="toast" onClick={() => setError(null)}>
@@ -1170,11 +1312,11 @@ function SideThumb({ a, name, add, shot }: { a: Asset; name?: string; add: () =>
   );
 }
 
-function ModelViewer({ glb, onClose }: { glb: string; onClose: () => void }) {
+function ModelViewer({ glb, from, onClose }: { glb: string; from?: "galeria" | "pizarra"; onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    fileUrl("galeria", glb).then(setUrl).catch(() => setUrl(null));
-  }, [glb]);
+    fileUrl(from ?? "galeria", glb).then(setUrl).catch(() => setUrl(null));
+  }, [glb, from]);
   return (
     <div className="pz-overlay" onMouseDown={onClose}>
       <div className="pz-viewer island" onMouseDown={(e) => e.stopPropagation()}>

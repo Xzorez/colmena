@@ -8,6 +8,7 @@ use std::process::Command;
 
 const TOOL: &str = include_str!("../../herramientas/colmena-asset");
 const CAPTURE_TOOL: &str = include_str!("../../herramientas/colmena-captura");
+const PIZARRA_TOOL: &str = include_str!("../../herramientas/colmena-pizarra");
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -19,7 +20,7 @@ fn tool_path() -> PathBuf {
 
 /// Installs (or updates) the tools in ~/.local/bin, where the agents' PATH finds them.
 pub fn install_tool() {
-    for (name, text) in [("colmena-asset", TOOL), ("colmena-captura", CAPTURE_TOOL)] {
+    for (name, text) in [("colmena-asset", TOOL), ("colmena-captura", CAPTURE_TOOL), ("colmena-pizarra", PIZARRA_TOOL)] {
         let path = home().join(".local/bin").join(name);
         if fs::read_to_string(&path).is_ok_and(|s| s == text) {
             continue;
@@ -162,6 +163,36 @@ pub fn pizarra_image(project: &Path, data_url: &str) -> Result<String> {
     Ok(name)
 }
 
+/// Adds what `colmena-pizarra montar` prepared (an op: boards with new items and links) to the whiteboard.
+/// Items and links already there (same id) are skipped, so applying an op twice changes nothing.
+pub fn pizarra_apply(project: &Path, op: &serde_json::Value) -> Result<()> {
+    use serde_json::{json, Value};
+    let mut data: Value = serde_json::from_str(&pizarra_read(project)).unwrap_or(Value::Null);
+    if data.get("version") != Some(&json!(1)) || data.pointer("/boards/inicio").is_none() {
+        data = json!({"version": 1, "boards": {"inicio": {"name": "Inicio", "items": [], "links": [], "view": {"x": 80, "y": 80, "z": 1}}}});
+    }
+    let changes = op.get("boards").and_then(Value::as_object).context("cambio de pizarra sin tableros")?;
+    let boards = data["boards"].as_object_mut().context("pizarra dañada")?;
+    for (id, change) in changes {
+        let board = boards.entry(id.clone()).or_insert_with(|| {
+            json!({
+                "name": change.get("name").cloned().unwrap_or(json!("Tablero")),
+                "items": [], "links": [],
+                "view": change.get("view").cloned().unwrap_or(json!({"x": 80, "y": 80, "z": 1})),
+            })
+        });
+        for key in ["items", "links"] {
+            let Some(list) = board.get_mut(key).and_then(Value::as_array_mut) else { continue };
+            for new in change.get(key).and_then(Value::as_array).into_iter().flatten() {
+                if !list.iter().any(|x| x.get("id") == new.get("id")) {
+                    list.push(new.clone());
+                }
+            }
+        }
+    }
+    pizarra_write(project, &serde_json::to_string(&data)?)
+}
+
 pub fn pizarra_file(project: &Path, name: &str) -> Result<String> {
     file_url(&pizarra_dir(project), name)
 }
@@ -230,6 +261,23 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    #[test]
+    fn pizarra_ops_add_once() {
+        let dir = std::env::temp_dir().join(format!("colmena-pz-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(dir.join(".colmena")).unwrap();
+        let op = serde_json::json!({"boards": {
+            "b1": {"name": "Resumen", "items": [{"id": "n1", "kind": "nota", "text": "hola", "x": 0, "y": 0, "w": 200}], "links": []},
+            "inicio": {"items": [{"id": "t1", "kind": "tablero", "board": "b1", "x": 0, "y": 0, "w": 200}], "links": []}
+        }});
+        pizarra_apply(&dir, &op).unwrap();
+        pizarra_apply(&dir, &op).unwrap();
+        let d: serde_json::Value = serde_json::from_str(&pizarra_read(&dir)).unwrap();
+        assert_eq!(d["boards"]["b1"]["name"], "Resumen");
+        assert_eq!(d["boards"]["b1"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(d["boards"]["inicio"]["items"].as_array().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

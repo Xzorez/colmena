@@ -142,6 +142,9 @@ pub struct Settings {
     /// The orchestrator chat tells the user about finished objectives and failures on its own.
     #[serde(default = "yes")]
     pub chat_alerts: bool,
+    /// Desktop notifications for important news while Colmena is not the focused window.
+    #[serde(default = "yes")]
+    pub desktop_alerts: bool,
 }
 
 impl Settings {
@@ -206,6 +209,7 @@ impl Default for Settings {
             install_cmd: String::new(),
             play_cmd: String::new(),
             chat_alerts: true,
+            desktop_alerts: true,
         }
     }
 }

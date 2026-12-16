@@ -40,7 +40,33 @@ function Shot({ name, onOpen }: { name: string; onOpen: (name: string) => void }
   );
 }
 
+function Compare({ before, after, onOpen }: { before: Asset; after: Asset; onOpen: (name: string) => void }) {
+  const last = (a: Asset) => (a.capturas ?? [a.archivo]).slice(-1)[0];
+  const [split, setSplit] = useState(50);
+  const a = useData(last(before));
+  const b = useData(last(after));
+  const when = (x: Asset) => new Date(x.fecha * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="compare">
+      <div className="compare-view" onMouseMove={(e) => {
+        if (e.buttons !== 1) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        setSplit(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)));
+      }}>
+        {b && <img src={b} onDoubleClick={() => onOpen(last(after))} />}
+        {a && <img className="before" src={a} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />}
+        <div className="compare-bar" style={{ left: `${split}%` }} />
+        <span className="compare-tag left">Antes · {when(before)}</span>
+        <span className="compare-tag right">Después · {when(after)}</span>
+      </div>
+      <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} />
+      <small className="muted">Antes: {before.prompt}. Arrastra sobre la imagen o usa la barra.</small>
+    </div>
+  );
+}
+
 function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unknown>) => void; onOpen: (name: string) => void }) {
+  const [comparing, setComparing] = useState<string | null>(null);
   return (
     <div className="captures">
       <div className="row">
@@ -54,7 +80,7 @@ function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unkno
         </button>
       </div>
       {list.length === 0 && <p className="muted small">Todavía no hay capturas.</p>}
-      {list.map((a) => (
+      {list.map((a, n) => (
         <div className="capture" key={a.id}>
           <div className="capture-head">
             <b>{a.prompt}</b>
@@ -64,12 +90,22 @@ function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unkno
               {a.tarea && ` · tarea ${a.tarea}`}
             </span>
             {(a.errores?.length ?? 0) > 0 && <span className="difficulty d-hard">{a.errores!.length} errores</span>}
+            <div className="spacer" />
+            {list[n + 1] && (
+              <button className="mini" onClick={() => setComparing(comparing === a.id ? null : a.id)}>
+                {comparing === a.id ? "Ver capturas" : "Comparar con la anterior"}
+              </button>
+            )}
           </div>
+          {comparing === a.id && list[n + 1] ? (
+            <Compare before={list[n + 1]} after={a} onOpen={onOpen} />
+          ) : (
           <div className="shots">
             {(a.capturas ?? [a.archivo]).map((n) => (
               <Shot key={n} name={n} onOpen={onOpen} />
             ))}
           </div>
+          )}
           {(a.errores?.length ?? 0) > 0 && (
             <details className="small">
               <summary>Errores del juego</summary>
@@ -82,6 +118,32 @@ function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unkno
   );
 }
 
+/** Lines of a batch: "path: description", or just a description (then saved in `folder`, named after it). */
+export function batchJobs(text: string, folder: string, ext: string): { prompt: string; path: string }[] {
+  const dir = folder.trim().replace(/\/+$/, "");
+  const used = new Set<string>();
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const m = new RegExp(`^([^:\\s]+\\.${ext}):\\s*(.+)$`, "i").exec(line);
+      if (m) return { path: m[1], prompt: m[2] };
+      let name =
+        line
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/\b(icon|of|an?|the|game|ui|low-poly|stylized)\b/g, " ")
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 32) || "asset";
+      for (let n = 2; used.has(name); n++) name = `${name.replace(/_\d+$/, "")}_${n}`;
+      used.add(name);
+      return { prompt: line, path: dir ? `${dir}/${name}.${ext}` : "" };
+    });
+}
+
 export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: Promise<unknown>) => void; onClose: () => void }) {
   const [list, setList] = useState<Asset[]>([]);
   const [kind, setKind] = useState<"imagen" | "3d">("imagen");
@@ -91,9 +153,11 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
   const [transparent, setTransparent] = useState(true);
   const [quality, setQuality] = useState(false);
   const [faces, setFaces] = useState(6000);
+  const [tiles, setTiles] = useState(1);
   const [ref, setRef] = useState("");
   const [big, setBig] = useState<string | null>(null);
   const [tab, setTab] = useState<"assets" | "capturas">("assets");
+  const [batch, setBatch] = useState(false);
   const [style, setStyle] = useState<string | null>(null);
   const [savedStyle, setSavedStyle] = useState("");
   useEffect(() => {
@@ -108,9 +172,13 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
     const opts =
       kind === "imagen"
         ? ["--tam", size, ...(transparent ? ["--transparente"] : []), ...(quality ? ["--calidad"] : []), ...(ref.trim() ? ["--ref", ref.trim()] : [])]
-        : ["--caras", String(faces), ...(quality ? ["--calidad"] : [])];
-    run(api.assetGenerate({ kind, prompt, path, opts }).then(() => setPrompt("")));
+        : ["--caras", String(faces), "--huella", String(tiles), ...(quality ? ["--calidad"] : [])];
+    if (batch) {
+      const jobs = batchJobs(prompt, path, kind === "3d" ? "glb" : "png");
+      run(api.assetBatch(kind, jobs, opts).then(() => setPrompt("")));
+    } else run(api.assetGenerate({ kind, prompt, path, opts }).then(() => setPrompt("")));
   };
+  const jobs = batch ? batchJobs(prompt, path, kind === "3d" ? "glb" : "png") : [];
 
   return (
     <div className="modal-bg" onClick={onClose}>
@@ -160,11 +228,20 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
             <button className={kind === "3d" ? "on" : ""} onClick={() => setKind("3d")}>
               Modelo 3D
             </button>
+            <div className="spacer" />
+            <label className="check" title="Una línea por asset; se generan uno detrás de otro con el mismo estilo">
+              <input type="checkbox" checked={batch} onChange={(e) => setBatch(e.target.checked)} />
+              Varios a la vez
+            </label>
           </div>
           <textarea
-            rows={3}
+            rows={batch ? 7 : 3}
             placeholder={
-              kind === "imagen"
+              batch
+                ? kind === "imagen"
+                  ? "Uno por línea, con la misma configuración y el estilo del proyecto:\nwooden logs icon\nstone blocks icon\nassets/iconos/hierro.png: iron ore chunk icon   ← con ruta propia"
+                  : "Uno por línea:\nsmall wooden house\nassets/modelos/granja.glb: farm with a red barn"
+                : kind === "imagen"
                 ? "Qué dibujar y con qué estilo (mejor en inglés): game UI icon of an iron ingot, stylized low-poly…"
                 : "Qué modelar (mejor en inglés): a low-poly stone quarry building with a wooden crane, city builder asset…"
             }
@@ -174,7 +251,9 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
           <div className="row">
             <input
               className="grow"
-              placeholder={kind === "imagen" ? "assets/iconos/lingote.png" : "assets/modelos/cantera.glb"}
+              placeholder={
+                batch ? "Carpeta para los que no llevan ruta: assets/iconos/" : kind === "imagen" ? "assets/iconos/lingote.png" : "assets/modelos/cantera.glb"
+              }
               value={path}
               onChange={(e) => setPath(e.target.value)}
             />
@@ -187,17 +266,23 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
                 </label>
               </>
             ) : (
+              <>
               <label className="inline">
                 Caras
                 <input className="narrow" type="number" min={500} step={500} value={faces} onChange={(e) => setFaces(+e.target.value || 6000)} />
               </label>
+              <label className="inline" title="Lado mayor en planta, en unidades del juego (casillas). Queda apoyado en el suelo y centrado. 0: tal cual sale">
+                Casillas
+                <input className="narrow" type="number" min={0} step={0.5} value={tiles} onChange={(e) => setTiles(Math.max(0, +e.target.value))} />
+              </label>
+              </>
             )}
             <label className="check" title="25 pasos en vez de 8: más lento, sigue mejor el estilo">
               <input type="checkbox" checked={quality} onChange={(e) => setQuality(e.target.checked)} />
               Calidad
             </label>
           </div>
-          {kind === "imagen" && (
+          {kind === "imagen" && !batch && (
             <input
               placeholder="Variante de (opcional): ruta de un asset ya hecho para sacar otra versión del mismo objeto (nivel 2, otro color…)"
               value={ref}
@@ -206,11 +291,22 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
           )}
           <div className="row">
             <small className="muted">
-              {kind === "imagen" ? "Unos 20 s (40 s con calidad)." : "Unos 1-2 min: primero dibuja el concepto y luego lo pasa a 3D."}
+              {batch
+                ? jobs.length
+                  ? `${jobs.length} assets: ${jobs.map((j) => j.path.split("/").pop()).join(", ")}`
+                  : "Escribe una descripción por línea."
+                : kind === "imagen"
+                  ? "Unos 20 s (40 s con calidad)."
+                  : "Unos 1-2 min: primero dibuja el concepto y luego lo pasa a 3D."}
             </small>
             <div className="spacer" />
-            <button className="primary" onClick={submit} disabled={!prompt.trim() || !path.trim()}>
-              Generar
+            <button
+              className="primary"
+              onClick={submit}
+              disabled={batch ? !jobs.length || jobs.some((j) => !j.path) : !prompt.trim() || !path.trim()}
+              title={batch && jobs.some((j) => !j.path) ? "Pon una carpeta o una ruta en cada línea" : undefined}
+            >
+              {batch ? `Generar ${jobs.length || ""}` : "Generar"}
             </button>
           </div>
         </div>

@@ -16,6 +16,7 @@ import json
 import os
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -35,7 +36,8 @@ RGBA_INICIO = "This is an RGBA format image with transparency. "
 RGBA_FIN = " The image has an alpha channel and a transparent background."
 # Lo que hace que una imagen sirva de entrada al 3D: un solo objeto entero, centrado, sin recortes.
 OBJETO_3D = (" A single isolated 3D game asset, the whole object fully visible and centered with margin around it,"
-             " three-quarter view from slightly above, even soft lighting, no ground, no shadow, no text.")
+             " three-quarter view from slightly above, even soft lighting, no ground, no shadow, no text,"
+             " no base plate, no rubble, no debris, no scattered rocks or props around it.")
 
 
 def aviso(msg):
@@ -212,7 +214,7 @@ def grafo_3d(imagen_comfy, semilla, caras, textura, detalle, salida):
         "colores": {"class_type": "VaeDecodeTextureTrellis", "inputs": {"samples": ["ks_tex", 0], "vae": ["vae_textura", 0], "shape_subdivides": ["malla", 1]}},
         "remesh": {"class_type": "RemeshMesh", "inputs": {"mesh": ["malla", 0], "resolution": 512, "sign_mode": "solid",
                    "sign_mode.fill": 20.0, "sign_mode.qef": False, "band": 1.0, "project_back": 0.0, "fix_poles": False,
-                   "smooth_iters": 20, "drop_small_components": 0.01, "precluster_max_verts": 20000000}},
+                   "smooth_iters": 20, "drop_small_components": 0.06, "precluster_max_verts": 20000000}},
         "reducir": {"class_type": "DecimateMesh", "inputs": {"mesh": ["remesh", 0], "target_face_count": caras, "placement_mode": "midpoint"}},
         "normales": {"class_type": "MeshSmoothNormals", "inputs": {"mesh": ["reducir", 0], "crease_angle": float(angulo)}},
         "uv": {"class_type": "UnwrapMesh", "inputs": {"mesh": ["normales", 0], "segmenter": "pec", "resolution": textura, "padding": 1, "weld_distance": 0.0002}},
@@ -275,7 +277,16 @@ def galeria():
     return carpeta
 
 
-def apuntar(tipo, destino: Path, prompt, semilla, extra, adjuntos=None):
+def salida(a):
+    """(ruta de salida, solo_galeria): sin -o, el resultado va solo a la galería (por ejemplo, desde la pizarra)."""
+    if a.o:
+        return Path(a.o), False
+    tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"colmena-asset-salida-{uuid.uuid4().hex[:8]}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    return tmp / ("modelo.glb" if a.orden == "3d" else "imagen.png"), True
+
+
+def apuntar(tipo, destino: Path, prompt, semilla, extra, adjuntos=None, solo_galeria=False, etiqueta=None):
     """Apunta lo generado en la galería del proyecto. `adjuntos`: {"vista": ruta, "concepto": ruta}."""
     carpeta = galeria()
     if not carpeta:
@@ -293,6 +304,10 @@ def apuntar(tipo, destino: Path, prompt, semilla, extra, adjuntos=None):
         ruta = str(destino.resolve().relative_to(raiz.resolve()))
     except ValueError:
         ruta = str(destino.resolve())
+    if solo_galeria:
+        ruta = ""
+    if etiqueta:
+        extra["etiqueta"] = etiqueta
     entrada = {"id": ident, "tipo": tipo, "ruta": ruta, "archivo": copia, "prompt": prompt, "semilla": semilla,
                "tarea": os.environ.get("COLMENA_TASK", ""), "fecha": int(time.time()), **extra}
     with open(carpeta / "indice.jsonl", "a", encoding="utf-8") as f:
@@ -332,13 +347,63 @@ def cmd_imagen(a):
         if not r.is_file():
             sys.exit(f"No existe la referencia {r}")
     semilla = a.semilla if a.semilla is not None else random.randrange(2**32)
-    destino = generar_imagen(con_estilo(a.descripcion, not a.sin_estilo), Path(a.o), ancho, alto, a.transparente, a.calidad, refs, semilla)
-    apuntar("imagen", destino, a.descripcion, semilla, {"tam": f"{ancho}x{alto}", "transparente": a.transparente})
-    print(destino)
+    out, solo = salida(a)
+    destino = generar_imagen(con_estilo(a.descripcion, not a.sin_estilo), out, ancho, alto, a.transparente, a.calidad, refs, semilla)
+    carpeta = apuntar("imagen", destino, a.descripcion, semilla, {"tam": f"{ancho}x{alto}", "transparente": a.transparente},
+                      solo_galeria=solo, etiqueta=a.etiqueta)
+    if solo:
+        shutil.rmtree(destino.parent, ignore_errors=True)
+        print(f"Guardada en la galería ({carpeta})")
+    else:
+        print(destino)
+
+
+def normalizar_glb(ruta: Path, huella: float):
+    """Deja el modelo listo para el juego: apoyado en el suelo (y = 0), centrado en X/Z y con su lado mayor
+    en planta midiendo `huella` unidades (casillas). Solo toca el JSON del GLB: añade un nodo raíz con la
+    escala y el desplazamiento, sin reescribir la malla ni las texturas."""
+    datos = bytearray(ruta.read_bytes())
+    magia, version, _ = struct.unpack_from("<III", datos, 0)
+    largo_json, tipo = struct.unpack_from("<II", datos, 12)
+    if magia != 0x46546C67 or tipo != 0x4E4F534A:
+        raise ValueError("no es un GLB")
+    gltf = json.loads(datos[20:20 + largo_json])
+    resto = bytes(datos[20 + largo_json:])
+    escena = gltf["scenes"][gltf.get("scene", 0)]
+    minimo, maximo = [float("inf")] * 3, [float("-inf")] * 3
+
+    def recorrer(n):
+        nodo = gltf["nodes"][n]
+        if any(k in nodo for k in ("matrix", "rotation", "scale", "translation")):
+            raise ValueError("el GLB ya tiene transformaciones")
+        if "mesh" in nodo:
+            for prim in gltf["meshes"][nodo["mesh"]]["primitives"]:
+                acc = gltf["accessors"][prim["attributes"]["POSITION"]]
+                for i in range(3):
+                    minimo[i] = min(minimo[i], acc["min"][i])
+                    maximo[i] = max(maximo[i], acc["max"][i])
+        for h in nodo.get("children", []):
+            recorrer(h)
+
+    for n in escena["nodes"]:
+        recorrer(n)
+    lado = max(maximo[0] - minimo[0], maximo[2] - minimo[2])
+    if lado <= 0:
+        raise ValueError("modelo vacío")
+    k = huella / lado
+    centro_x, centro_z = (minimo[0] + maximo[0]) / 2, (minimo[2] + maximo[2]) / 2
+    gltf["nodes"].append({"name": "colmena_raiz", "children": list(escena["nodes"]), "scale": [k, k, k],
+                          "translation": [-centro_x * k, -minimo[1] * k, -centro_z * k]})
+    escena["nodes"] = [len(gltf["nodes"]) - 1]
+    nuevo = json.dumps(gltf, separators=(",", ":")).encode()
+    nuevo += b" " * (-len(nuevo) % 4)
+    total = 12 + 8 + len(nuevo) + len(resto)
+    ruta.write_bytes(struct.pack("<III", magia, version, total) + struct.pack("<II", len(nuevo), 0x4E4F534A) + nuevo + resto)
+    return [round((maximo[i] - minimo[i]) * k, 3) for i in range(3)]
 
 
 def cmd_3d(a):
-    destino = Path(a.o)
+    destino, solo = salida(a)
     if destino.suffix.lower() != ".glb":
         sys.exit("La salida del 3D tiene que ser un .glb")
     semilla = a.semilla if a.semilla is not None else random.randrange(2**31)
@@ -366,12 +431,23 @@ def cmd_3d(a):
         sys.exit(f"ComfyUI no devolvió ningún .glb ({archivos})")
     destino.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(glb[0], destino)
-    carpeta = apuntar("3d", destino, prompt, semilla, {"caras": a.caras}, {"vista": vista, "concepto": imagen})
+    if a.huella > 0:
+        try:
+            ancho, alto, fondo = normalizar_glb(destino, a.huella)
+            aviso(f"Modelo apoyado en el suelo y centrado: {ancho} × {fondo} de planta, {alto} de alto (unidades del juego)")
+        except (ValueError, KeyError, struct.error) as e:
+            aviso(f"No se pudo normalizar el modelo ({e}); se deja como salió")
+    carpeta = apuntar("3d", destino, prompt, semilla, {"caras": a.caras}, {"vista": vista, "concepto": imagen},
+                      solo_galeria=solo, etiqueta=a.etiqueta)
     if vista:
         aviso(f"Vista previa (4 lados): {vista}")
     if not a.imagen:
         shutil.rmtree(imagen.parent, ignore_errors=True)
-    print(destino)
+    if solo:
+        shutil.rmtree(destino.parent, ignore_errors=True)
+        print(f"Guardado en la galería ({carpeta})")
+    else:
+        print(destino)
 
 
 def cmd_estilo(a):
@@ -392,7 +468,8 @@ def main():
 
     i = sub.add_parser("imagen", help="icono, sprite, textura, fondo, UI… (PNG)")
     i.add_argument("descripcion", help="qué dibujar, en inglés da mejores resultados; incluye el estilo")
-    i.add_argument("-o", required=True, help="ruta del PNG a crear (dentro del proyecto)")
+    i.add_argument("-o", help="ruta del PNG a crear (dentro del proyecto); sin -o va solo a la galería")
+    i.add_argument("--etiqueta", help="marca la entrada de la galería (Colmena la usa para saber de dónde salió)")
     i.add_argument("--tam", default="1024x1024", help="ANCHOxALTO final (por defecto 1024x1024)")
     i.add_argument("--transparente", action="store_true", help="fondo transparente (iconos, sprites, UI)")
     i.add_argument("--ref", action="append", default=[],
@@ -405,7 +482,10 @@ def main():
 
     d = sub.add_parser("3d", help="modelo 3D low-poly con texturas (GLB) desde una descripción o una imagen")
     d.add_argument("descripcion", nargs="?", help="qué modelar (se dibuja primero con NoctQ)")
-    d.add_argument("-o", required=True, help="ruta del .glb a crear")
+    d.add_argument("-o", help="ruta del .glb a crear; sin -o va solo a la galería")
+    d.add_argument("--etiqueta", help="marca la entrada de la galería")
+    d.add_argument("--huella", type=float, default=1.0,
+                   help="lado mayor en planta, en unidades del juego (por defecto 1 = una casilla); 0 = no tocar")
     d.add_argument("--imagen", help="usar esta imagen (un objeto entero, centrado) en vez de dibujarla")
     d.add_argument("--caras", type=int, default=6000, help="caras del modelo final (por defecto 6000, low-poly)")
     d.add_argument("--textura", type=int, default=1024, choices=[512, 1024, 2048], help="lado de la textura")

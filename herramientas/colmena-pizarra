@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""colmena-pizarra: lee la pizarra del proyecto o monta en ella un tablero (esquema, resumen, propuesta…).
+
+  colmena-pizarra leer                    # lo que hay: tableros, tarjetas y líneas, en texto
+  colmena-pizarra montar esquema.json     # añade lo que describe el JSON (o "-" para leerlo de stdin)
+  colmena-pizarra ejemplo                 # imprime un JSON de ejemplo con todos los tipos de tarjeta
+
+El JSON de «montar»:
+  {
+    "tablero": "Resumen del hito 1",      # crea un tablero nuevo (con su tarjeta en Inicio);
+                                          # sin "tablero" (o con "destino") se añade a uno que ya existe
+    "destino": "Inicio",                  # opcional: nombre del tablero donde añadir
+    "resumen": "Texto en **Markdown**",   # opcional: nota ancha arriba, bajo el título
+    "secciones": [                        # columnas, una al lado de otra
+      {"titulo": "Qué hay", "color": "green", "tarjetas": [ ...tarjetas... ]}
+    ],
+    "tarjetas": [ ...tarjetas sueltas, a la derecha de las columnas (o en "x","y" si se dan)... ],
+    "lineas": [{"de": "id1", "a": "id2", "texto": "usa", "color": "accent"}]
+  }
+
+Tarjetas ("id" opcional, para unirlas con líneas; "color": yellow orange red magenta blue cyan green):
+  {"tipo": "nota", "texto": "# Título\\n- punto con **negrita**"}
+  {"tipo": "titulo", "texto": "Economía"}
+  {"tipo": "tareas", "titulo": "Siguiente hito", "tareas": ["Hacer X", {"texto": "Y", "hecha": true}]}
+  {"tipo": "enlace", "url": "https://…", "titulo": "Docs"}
+  {"tipo": "imagen", "archivo": "ruta/a/imagen.png", "titulo": "pie"}     # ruta del proyecto o absoluta
+  {"tipo": "modelo", "archivo": "modelos/x.glb", "vista": "x.png"}         # modelo 3D girable
+  {"tipo": "asset", "ruta": "iconos/madera.png"}       # un asset de la galería (imagen o 3D) por su ruta
+  {"tipo": "capturas", "cuantas": 3}                   # las últimas capturas del juego de la galería
+  {"tipo": "color", "texto": "#e0a040", "titulo": "Madera"}
+"""
+import datetime
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+COL_W, GAP = 300, 40
+EJEMPLO = {
+    "tablero": "Resumen: base del juego",
+    "resumen": "Qué se ha hecho en este objetivo, **cómo** está montado y qué viene ahora.",
+    "secciones": [
+        {"titulo": "Qué hay ahora", "color": "green", "tarjetas": [
+            {"id": "sim", "tipo": "nota", "texto": "## Simulación\n- recetas y cintas\n- nodos logísticos"},
+            {"id": "mundo", "tipo": "nota", "texto": "## Mundo 3D\n- cámara isométrica\n- colocación de edificios"},
+        ]},
+        {"titulo": "Cómo se ve", "tarjetas": [{"tipo": "capturas", "cuantas": 2}]},
+        {"titulo": "Siguiente hito", "color": "yellow", "tarjetas": [
+            {"tipo": "tareas", "titulo": "Propuesta", "tareas": ["Comercio entre ciudades", "Sonido"]},
+        ]},
+    ],
+    "lineas": [{"de": "mundo", "a": "sim", "texto": "lee el estado de"}],
+}
+
+
+def uid():
+    return uuid.uuid4().hex[:8]
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def carpetas():
+    try:
+        raiz = Path(git("rev-parse", "--show-toplevel"))
+        principal = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        raiz = principal = Path.cwd()
+    return raiz, principal
+
+
+def vacia():
+    return {"version": 1, "boards": {"inicio": {"name": "Inicio", "items": [], "links": [], "view": {"x": 80, "y": 80, "z": 1}}}}
+
+
+def cargar(principal):
+    f = principal / ".colmena/pizarra.json"
+    try:
+        d = json.loads(f.read_text())
+        if d.get("version") == 1 and "inicio" in d.get("boards", {}):
+            return d
+    except (OSError, ValueError):
+        pass
+    return vacia()
+
+
+# ------------------------------------------------------------------ leer
+
+def texto_tarjeta(it, boards):
+    k = it.get("kind")
+    if k == "tareas":
+        lista = "; ".join(("[x] " if t.get("done") else "[ ] ") + t.get("text", "") for t in it.get("todos", []) if t.get("text"))
+        return f"{it.get('title') or 'Tareas'}: {lista}"
+    if k == "tablero":
+        return f"→ tablero «{boards.get(it.get('board'), {}).get('name', '?')}»"
+    if k == "enlace":
+        return f"{it.get('title', '')} {it.get('url', '')}".strip()
+    if k in ("imagen", "captura", "modelo"):
+        return f"{it.get('title') or ''} ({it.get('file') or it.get('glb') or ''})".strip()
+    if k == "boceto":
+        return f"dibujo a mano ({len(it.get('strokes', []))} trazos)"
+    return (it.get("text") or it.get("title") or "").replace("\n", " ⏎ ")
+
+
+def leer(principal):
+    d = cargar(principal)
+    boards = d["boards"]
+    padres = {it["board"]: b for b, bd in boards.items() for it in bd["items"] if it.get("kind") == "tablero" and it.get("board")}
+
+    def ruta(b):
+        partes = [boards[b]["name"]]
+        while b in padres:
+            b = padres[b]
+            partes.insert(0, boards[b]["name"])
+        return " / ".join(partes)
+
+    for b, bd in boards.items():
+        print(f"\n=== Tablero: {ruta(b)} ({len(bd['items'])} tarjetas)")
+        por_id = {it["id"]: it for it in bd["items"]}
+        for it in bd["items"]:
+            if it.get("parent"):
+                continue
+            color = f" [{it['color']}]" if it.get("color") else ""
+            print(f"- {it['kind']}{color} #{it['id']}: {texto_tarjeta(it, boards)[:300]}")
+            for c in it.get("children", []):
+                if c in por_id:
+                    print(f"    · {por_id[c]['kind']} #{c}: {texto_tarjeta(por_id[c], boards)[:300]}")
+        for l in bd["links"]:
+            a, z = por_id.get(l["from"]), por_id.get(l["to"])
+            if a and z:
+                print(f"  línea: #{a['id']} → #{z['id']}{' «' + l['label'] + '»' if l.get('label') else ''}")
+
+
+# ------------------------------------------------------------------ montar
+
+def tam_imagen(f):
+    """Ancho y alto de un PNG/JPEG/WebP (sin dependencias); 512×512 si no se sabe."""
+    try:
+        b = Path(f).read_bytes()[:65536]
+        if b[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", b[16:24])
+        if b[:4] == b"RIFF" and b[8:12] == b"WEBP" and b[12:16] == b"VP8X":
+            return 1 + int.from_bytes(b[24:27], "little"), 1 + int.from_bytes(b[27:30], "little")
+        if b[:2] == b"\xff\xd8":
+            i = 2
+            while i < len(b) - 9:
+                if b[i] != 0xFF:
+                    break
+                m, n = b[i + 1], struct.unpack(">H", b[i + 2:i + 4])[0]
+                if m in (0xC0, 0xC1, 0xC2):
+                    h, w = struct.unpack(">HH", b[i + 5:i + 9])
+                    return w, h
+                i += 2 + n
+    except OSError:
+        pass
+    return 512, 512
+
+
+class Montaje:
+    def __init__(self, raiz, principal):
+        self.raiz, self.principal = raiz, principal
+        self.galeria = principal / ".colmena/assets"
+        self.destino_archivos = principal / ".colmena/pizarra"
+        self.items, self.ids, self.avisos = [], {}, []
+        indice = self.galeria / "indice.jsonl"
+        self.indice = []
+        if indice.is_file():
+            for linea in indice.read_text().splitlines():
+                try:
+                    self.indice.append(json.loads(linea))
+                except ValueError:
+                    pass
+
+    def archivo(self, ruta):
+        """(nombre, origen) de un archivo para la pizarra: los de la galería se enlazan, el resto se copia."""
+        if not ruta:
+            return None, None
+        p = Path(ruta)
+        if not p.is_absolute():
+            for base in (Path.cwd(), self.raiz, self.principal, self.galeria):
+                if (base / p).exists():
+                    p = base / p
+                    break
+        if not p.is_file():
+            self.avisos.append(f"no existe {ruta}: se omite")
+            return None, None
+        p = p.resolve()
+        if p.parent == self.galeria.resolve():
+            return p.name, "galeria"
+        self.destino_archivos.mkdir(parents=True, exist_ok=True)
+        nombre = f"{uid()}{uid()}{p.suffix.lower()}"
+        shutil.copyfile(p, self.destino_archivos / nombre)
+        return nombre, "pizarra"
+
+    def ruta_real(self, nombre, origen):
+        return (self.galeria if origen == "galeria" else self.destino_archivos) / nombre
+
+    def imagen(self, kind, ruta, titulo, ancho_max):
+        nombre, origen = self.archivo(ruta)
+        if not nombre:
+            return None
+        w, h = tam_imagen(self.ruta_real(nombre, origen))
+        k = ancho_max / max(w, 1)
+        return {"kind": kind, "file": nombre, "from": origen, "w": int(ancho_max), "h": max(60, int(h * k)), "title": titulo or None}
+
+    def de_asset(self, a, titulo=None):
+        if a.get("tipo") == "3d":
+            vista = a.get("concepto") or a.get("vista")
+            return {"kind": "modelo", "file": vista, "from": "galeria", "glb": a["archivo"], "glbFrom": "galeria",
+                    "w": 260, "h": 290, "title": titulo or a.get("ruta")}
+        if a.get("tipo") == "captura":
+            return None
+        w, h = tam_imagen(self.galeria / a["archivo"])
+        return {"kind": "imagen", "file": a["archivo"], "from": "galeria", "w": 240, "h": max(60, int(h * 240 / max(w, 1))),
+                "title": titulo or a.get("ruta")}
+
+    def tarjetas(self, t, ancho):
+        """Una tarjeta del JSON → lista de items (sin posición)."""
+        tipo = t.get("tipo", "nota")
+        base = {"color": t.get("color")} if t.get("color") else {}
+        out = []
+        if tipo in ("nota", "titulo"):
+            out.append({"kind": tipo, "text": str(t.get("texto", "")), "w": ancho if tipo == "nota" else max(ancho, 420)})
+        elif tipo == "tareas":
+            todos = []
+            for x in t.get("tareas", []):
+                x = {"texto": x} if isinstance(x, str) else x
+                todos.append({"id": uid(), "text": str(x.get("texto", "")), "done": bool(x.get("hecha"))})
+            out.append({"kind": "tareas", "title": t.get("titulo"), "todos": todos or [{"id": uid(), "text": "", "done": False}], "w": ancho})
+        elif tipo == "enlace":
+            out.append({"kind": "enlace", "url": t.get("url", ""), "title": t.get("titulo"), "w": ancho})
+        elif tipo == "color":
+            out.append({"kind": "color", "text": t.get("texto", "#888888"), "title": t.get("titulo"), "w": 160})
+        elif tipo in ("imagen", "captura"):
+            it = self.imagen(tipo, t.get("archivo"), t.get("titulo"), ancho)
+            out += [it] if it else []
+        elif tipo == "modelo":
+            glb, glb_origen = self.archivo(t.get("archivo"))
+            vista, vista_origen = self.archivo(t.get("vista")) if t.get("vista") else (None, None)
+            if glb:
+                out.append({"kind": "modelo", "file": vista, "from": vista_origen, "glb": glb, "glbFrom": glb_origen,
+                            "w": ancho, "h": int(ancho * 1.1), "title": t.get("titulo") or Path(t.get("archivo")).name})
+        elif tipo == "asset":
+            ruta = t.get("ruta") or t.get("archivo")
+            a = next((a for a in reversed(self.indice) if ruta in (a.get("ruta"), a.get("archivo"), a.get("id"))), None)
+            if not a:
+                self.avisos.append(f"no hay ningún asset «{ruta}» en la galería: se omite")
+            else:
+                it = self.de_asset(a, t.get("titulo"))
+                if it:
+                    it["w"] = min(it["w"], ancho) if it["kind"] == "imagen" else it["w"]
+                    out.append(it)
+        elif tipo == "capturas":
+            caps = [a for a in self.indice if a.get("tipo") == "captura"]
+            if not caps:
+                self.avisos.append("todavía no hay capturas en la galería (colmena-captura las saca)")
+            else:
+                ultima = caps[-1]
+                fotos = (ultima.get("capturas") or [ultima["archivo"]])[-int(t.get("cuantas", 3)):]
+                for f in fotos:
+                    w, h = tam_imagen(self.galeria / f)
+                    out.append({"kind": "captura", "file": f, "from": "galeria", "w": ancho, "h": int(h * ancho / max(w, 1)),
+                                "title": t.get("titulo") or ultima.get("prompt")})
+        else:
+            self.avisos.append(f"tipo de tarjeta desconocido «{tipo}»: se omite")
+        for it in out:
+            it.update(base)
+            it["id"] = uid()
+        if out and t.get("id"):
+            self.ids[str(t["id"])] = out[0]["id"]
+        return [{k: v for k, v in it.items() if v is not None} for it in out]
+
+
+def alto(it):
+    """Altura aproximada de una tarjeta (para colocar las de debajo)."""
+    if it.get("h"):
+        return it["h"]
+    k = it["kind"]
+    if k == "tareas":
+        return 60 + 24 * len(it.get("todos", []))
+    if k == "titulo":
+        return 50
+    if k == "columna":
+        return 0
+    lineas = sum(1 + len(l) // 34 for l in it.get("text", "").split("\n")) if k == "nota" else 2
+    return 26 + 21 * lineas
+
+
+def montar(raiz, principal, spec):
+    m = Montaje(raiz, principal)
+    d = cargar(principal)
+    boards = d["boards"]
+    nuevos = {}
+    padre = "inicio"
+    if spec.get("destino"):
+        nombre = str(spec["destino"]).strip().lower()
+        padre = next((b for b, bd in boards.items() if bd["name"].strip().lower() == nombre), None)
+        if not padre:
+            sys.exit(f"No hay ningún tablero «{spec['destino']}». Los que hay: " + ", ".join(bd["name"] for bd in boards.values()))
+    if spec.get("tablero"):
+        destino = uid()
+        nuevos[destino] = {"name": str(spec["tablero"]), "items": [], "links": [], "view": {"x": 60, "y": 60, "z": 0.8}, "new": True}
+    else:
+        destino = padre
+
+    # Si se añade a un tablero con cosas, debajo de lo que ya hay.
+    existentes = boards.get(destino, {}).get("items", []) if destino in boards else []
+    y0 = max((it["y"] + alto(it) for it in existentes if not it.get("parent")), default=-GAP) + GAP * 2
+    x0 = min((it["x"] for it in existentes if not it.get("parent")), default=0)
+    items, y = [], y0
+    secciones = spec.get("secciones", [])
+    ancho_total = max(len(secciones), 2) * (COL_W + GAP) - GAP
+
+    if spec.get("tablero"):
+        items.append({"id": uid(), "kind": "titulo", "text": spec["tablero"], "x": x0, "y": y, "w": ancho_total})
+        items.append({"id": uid(), "kind": "nota", "text": f"Montado por Claude · {datetime.datetime.now():%d/%m/%Y %H:%M}",
+                      "x": x0 + ancho_total + GAP, "y": y + 6, "w": 260})
+        y += 70
+    if spec.get("resumen"):
+        it = {"id": uid(), "kind": "nota", "text": str(spec["resumen"]), "x": x0, "y": y, "w": ancho_total, "color": "blue"}
+        items.append(it)
+        por_linea = max(30, ancho_total // 8)
+        y += 26 + 21 * sum(1 + len(l) // por_linea for l in it["text"].split("\n")) + GAP
+
+    alto_columnas = 0
+    for n, s in enumerate(secciones):
+        col = {"id": uid(), "kind": "columna", "title": s.get("titulo", ""), "x": x0 + n * (COL_W + GAP), "y": y, "w": COL_W, "children": []}
+        if s.get("color"):
+            col["color"] = s["color"]
+        if s.get("id"):
+            m.ids[str(s["id"])] = col["id"]
+        hijos = []
+        for t in s.get("tarjetas", []):
+            for it in m.tarjetas(t, COL_W - 18):
+                it.update({"x": 0, "y": 0, "parent": col["id"]})
+                hijos.append(it)
+        col["children"] = [h["id"] for h in hijos]
+        items += [col, *hijos]
+        alto_columnas = max(alto_columnas, 60 + sum(min(alto(h), 280) + 8 for h in hijos))
+
+    sueltas = spec.get("tarjetas", [])
+    fx = x0 + (len(secciones) * (COL_W + GAP) if secciones else 0)
+    fy, fila_alto, col_n = y, 0, 0
+    for t in sueltas:
+        for it in m.tarjetas(t, 280):
+            if "x" in t and "y" in t:
+                it.update({"x": x0 + int(t["x"]), "y": y + int(t["y"])})
+            else:
+                it.update({"x": fx + col_n * (300 + GAP), "y": fy})
+                fila_alto = max(fila_alto, alto(it))
+                col_n += 1
+                if col_n == 3:
+                    col_n, fy, fila_alto = 0, fy + fila_alto + GAP, 0
+            items.append(it)
+
+    links = []
+    for l in spec.get("lineas", []):
+        a, z = m.ids.get(str(l.get("de"))), m.ids.get(str(l.get("a")))
+        if not a or not z:
+            m.avisos.append(f"línea {l.get('de')} → {l.get('a')}: alguna de las dos tarjetas no existe (usa su \"id\")")
+            continue
+        link = {"id": uid(), "from": a, "to": z}
+        if l.get("texto"):
+            link["label"] = str(l["texto"])
+        if l.get("color"):
+            link["color"] = l["color"]
+        links.append(link)
+
+    cambios = {destino: {"items": items, "links": links}}
+    if spec.get("tablero"):
+        nuevos[destino].pop("new")
+        cambios[destino].update({"name": nuevos[destino]["name"], "view": nuevos[destino]["view"]})
+        # Su tarjeta en el tablero padre, debajo de lo que haya.
+        pad = boards[padre]["items"]
+        py = max((it["y"] + alto(it) for it in pad if not it.get("parent")), default=0) + GAP
+        px = min((it["x"] for it in pad if not it.get("parent")), default=0)
+        cambios.setdefault(padre, {"items": [], "links": []})["items"].append(
+            {"id": uid(), "kind": "tablero", "board": destino, "x": px, "y": py, "w": 220, "color": "blue"})
+
+    op = {"id": uid(), "boards": cambios}
+    entrada = principal / ".colmena/pizarra-entrada"
+    entrada.mkdir(parents=True, exist_ok=True)
+    tmp = entrada / f".{op['id']}.tmp"
+    tmp.write_text(json.dumps(op, ensure_ascii=False))
+    tmp.rename(entrada / f"{op['id']}.json")
+    total = sum(len(c["items"]) for c in cambios.values())
+    nombre = spec.get("tablero") or boards[destino]["name"]
+    print(f"Listo: {total} tarjetas y {len(links)} líneas en el tablero «{nombre}». Colmena lo muestra en la pestaña Pizarra.")
+    for a in m.avisos:
+        print(f"Aviso: {a}")
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "ayuda"):
+        print(__doc__)
+        return
+    raiz, principal = carpetas()
+    cmd = sys.argv[1]
+    if cmd == "leer":
+        leer(principal)
+    elif cmd == "ejemplo":
+        print(json.dumps(EJEMPLO, ensure_ascii=False, indent=2))
+    elif cmd == "montar":
+        if len(sys.argv) < 3:
+            sys.exit("Uso: colmena-pizarra montar archivo.json   (o «-» para leerlo de la entrada)")
+        texto = sys.stdin.read() if sys.argv[2] == "-" else Path(sys.argv[2]).read_text()
+        try:
+            spec = json.loads(texto)
+        except ValueError as e:
+            sys.exit(f"El JSON no es válido: {e}")
+        montar(raiz, principal, spec)
+    else:
+        sys.exit(f"No conozco «{cmd}». Usa: leer, montar, ejemplo")
+
+
+if __name__ == "__main__":
+    main()

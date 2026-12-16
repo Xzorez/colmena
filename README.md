@@ -66,3 +66,22 @@ desde el panel de la galería (los modelos se giran con three.js). Líneas entre
 texto, color, flecha y sentido. Colores de tarjeta, selección múltiple, copiar/pegar, duplicar (Ctrl+D), deshacer,
 búsqueda en todos los tableros (Ctrl+F), zoom con Ctrl+rueda. Se guarda sola en `.colmena/pizarra.json`; las
 imágenes pegadas van a `.colmena/pizarra/`.
+
+## 0.14.0: la pizarra trabaja con el equipo
+
+- **Avisos del escritorio** (`notify-send`, agrupados) cuando termina un objetivo, algo falla o te necesita, solo si
+  Colmena no está delante. Ajustes → «Avisos en el escritorio».
+- **`colmena-pizarra`** (`leer`, `montar archivo.json`, `ejemplo`): Claude y el orquestador montan tableros (títulos,
+  resumen, columnas, notas, tareas, imágenes, capturas, assets, modelos 3D, líneas con texto). Colmena recoge
+  `.colmena/pizarra-entrada/*.json` y lo aplica (idempotente) a `.colmena/pizarra.json` y a la pestaña abierta.
+- La **revisión final** deja un tablero «Resumen: …» con lo hecho, capturas, cómo está hecho, problemas y el
+  **siguiente hito propuesto**.
+- **Repartir desde la pizarra**: selección → «Repartir…» → objetivo para el planificador, o al chat del orquestador.
+- **Generar desde una nota**: imagen o 3D solo para la galería (`colmena-asset` sin `-o`, con `--etiqueta`); aparece al
+  lado de la nota, unida.
+- **Lotes** en la Galería («Varios a la vez», una línea por asset, uno detrás de otro).
+- **Comparar capturas** antes/después con una barra deslizante.
+- **Modelos 3D más limpios**: concepto sin suelo ni escombros, piezas sueltas < 6 % fuera, y `--huella N`: apoyado en
+  y=0, centrado y con N unidades de lado (nodo raíz en el GLB, sin tocar la malla).
+- **Probar balance**: tarea de Claude que escribe un bot en `tests/bot/`, juega horas simuladas sin ventana y deja
+  el informe y propuestas (con valores) en la pizarra, sin tocar el juego.

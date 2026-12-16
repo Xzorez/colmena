@@ -226,3 +226,12 @@ marker path { stroke: none; }
 .visor3d { position: relative; width: 100%; height: 100%; min-height: 200px; border-radius: var(--radius); overflow: hidden; background: radial-gradient(#3a3f4a, #1c1f25); }
 .visor3d canvas { display: block; }
 .visor3d .error { position: absolute; inset: 0; display: grid; place-items: center; color: var(--red); }
+.pz-news { position: absolute; right: 16px; bottom: 16px; z-index: 15; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-color: var(--accent); }
+.pz-generating { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--hairline); color: var(--accent); font-size: 12px; }
+.pz-generating button { margin-left: auto; }
+.pz-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: pz-spin 0.8s linear infinite; }
+@keyframes pz-spin { to { transform: rotate(360deg); } }
+.pz-send { width: min(720px, 92vw); padding: 16px; display: grid; gap: 10px; }
+.pz-send h3 { margin: 0; }
+.pz-send p { margin: 0; }
+.pz-send textarea { width: 100%; font: inherit; font-size: 12px; resize: vertical; user-select: text; }

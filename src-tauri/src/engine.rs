@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 const SCROLL_CAP: usize = 400_000;
 const IDLE_SECS: u64 = 45;
@@ -61,6 +61,9 @@ struct Inner {
     chat_ready: bool,
     /// Assets being generated from the gallery.
     assets_running: u32,
+    /// Important news waiting to be shown as a desktop notification, and since when.
+    desktop: Vec<String>,
+    desktop_at: Option<Instant>,
 }
 
 impl Inner {
@@ -88,6 +91,7 @@ impl Inner {
         {
             return false;
         }
+        self.notify(message.clone());
         self.needs.push(Need {
             id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.map(String::from),
@@ -116,9 +120,22 @@ impl Inner {
         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(chat_news(p)) {
             let _ = f.write_all(line.as_bytes());
         }
-        if alert && self.chat_alert_at.is_none() {
-            self.chat_alert_at = Some(Instant::now());
+        if alert {
+            self.notify(text.as_ref().to_string());
+            if self.chat_alert_at.is_none() {
+                self.chat_alert_at = Some(Instant::now());
+            }
         }
+    }
+    /// Queues a desktop notification (sent by the monitor, grouped, only while Colmena is not focused).
+    fn notify(&mut self, text: String) {
+        if !self.board.settings.desktop_alerts {
+            return;
+        }
+        if !self.desktop.contains(&text) {
+            self.desktop.push(text);
+        }
+        self.desktop_at.get_or_insert_with(Instant::now);
     }
     fn dir(&self) -> Result<PathBuf> {
         self.project.clone().ok_or_else(|| anyhow!("No hay ningún proyecto abierto"))
@@ -321,6 +338,20 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ tasks
+
+    /// Queues a Claude task that plays the game with a bot, measures the economy and leaves a report
+    /// (and proposals) on the whiteboard, without touching the game's numbers.
+    pub fn balance_test(&self) -> Result<String> {
+        let project = self.lock().dir()?;
+        let godot = project.join("project.godot").exists();
+        self.add_task(
+            "Prueba de balance con un bot".into(),
+            balance_prompt(godot, &chrono::Local::now().format("%d/%m %H:%M").to_string()),
+            vec!["tests/bot/".into()],
+            vec![],
+            Some("claude".into()),
+        )
+    }
 
     pub fn add_task(
         &self,
@@ -1083,6 +1114,46 @@ Reglas:\n\
     }
 
     /// Work the chat hands to the team: JSON files in .colmena/inbox/. Returns true if any was taken.
+    /// Boards that agents prepared with `colmena-pizarra montar`: into the whiteboard, and to the open tab.
+    fn read_pizarra_inbox(self: &Arc<Self>) -> bool {
+        let Some(project) = self.lock().project.clone() else { return false };
+        let Ok(entries) = fs::read_dir(project.join(".colmena/pizarra-entrada")) else { return false };
+        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        let mut any = false;
+        for f in files {
+            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let op: serde_json::Value = match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(_) => {
+                    let _ = fs::rename(&f, f.with_extension("json.mal"));
+                    continue;
+                }
+            };
+            match crate::assets::pizarra_apply(&project, &op) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&f);
+                    let _ = self.app.emit("pizarra-op", &op);
+                    let names: Vec<String> = op["boards"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(_, b)| b.get("name").and_then(|n| n.as_str()).map(String::from))
+                        .collect();
+                    let what = if names.is_empty() { "tarjetas nuevas".to_string() } else { format!("el tablero «{}»", names.join("», «")) };
+                    let mut i = self.lock();
+                    i.log(format!("Pizarra: Claude ha montado {what}"));
+                    any = true;
+                }
+                Err(err) => {
+                    self.lock().log(format!("Pizarra: no se pudo añadir {}: {err}", f.display()));
+                    let _ = fs::rename(&f, f.with_extension("json.mal"));
+                }
+            }
+        }
+        any
+    }
+
     fn read_inbox(self: &Arc<Self>) -> bool {
         let Some(project) = self.lock().project.clone() else { return false };
         let dir = project.join(".colmena/inbox");
@@ -1181,6 +1252,39 @@ Reglas:\n\
             e.chat_type("\r");
         });
         self.emit();
+    }
+
+    /// Shows the queued news as one desktop notification, a few seconds after the first one,
+    /// unless the user is looking at Colmena already. Clicking it brings Colmena to the front.
+    fn desktop_notify(self: &Arc<Self>) {
+        let mut i = self.lock();
+        if !i.desktop_at.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) {
+            return;
+        }
+        i.desktop_at = None;
+        let news = std::mem::take(&mut i.desktop);
+        let project = i.project.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        drop(i);
+        let window = self.app.get_webview_window("main");
+        if news.is_empty() || window.as_ref().and_then(|w| w.is_focused().ok()).unwrap_or(false) {
+            return;
+        }
+        let body = desktop_body(&news);
+        thread::spawn(move || {
+            let out = Command::new("notify-send")
+                .args(["-a", "Colmena", "-i", "colmena", "-A", "abrir=Abrir Colmena", "--wait"])
+                .arg(format!("Colmena · {project}"))
+                .arg(body)
+                .stdin(Stdio::null())
+                .output();
+            if out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "abrir") {
+                if let Some(w) = window {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
     }
 
     fn chat_type(&self, text: &str) {
@@ -1285,10 +1389,14 @@ Reglas:\n\
         if self.read_inbox() {
             changed = true;
         }
+        if self.read_pizarra_inbox() {
+            changed = true;
+        }
         if self.reap_play() {
             changed = true;
         }
         self.chat_alert();
+        self.desktop_notify();
         for id in stops {
             self.evaluate(&id, false);
         }
@@ -1815,47 +1923,84 @@ Reglas:\n\
 
     /// Generates an asset into the main checkout from the gallery, and commits it so the
     /// agents' new worktrees have it. `kind`: "imagen" or "3d".
-    pub fn asset_generate(self: &Arc<Self>, kind: &str, prompt: &str, path: &str, opts: Vec<String>) -> Result<()> {
+    pub fn asset_generate(self: &Arc<Self>, kind: &str, prompt: &str, path: &str, opts: Vec<String>, tag: Option<String>) -> Result<()> {
+        self.asset_batch(kind, vec![AssetJob { prompt: prompt.into(), path: path.into(), tag }], opts)
+    }
+
+    /// Generates assets one after another (ComfyUI holds one model in memory at a time), in the background.
+    /// An empty path keeps the result only in the gallery (ideas from the whiteboard); a path also writes it
+    /// into the project and commits it.
+    pub fn asset_batch(self: &Arc<Self>, kind: &str, jobs: Vec<AssetJob>, opts: Vec<String>) -> Result<()> {
         let project = self.lock().dir()?;
-        if prompt.trim().is_empty() {
-            bail!("Describe qué quieres generar");
-        }
         let ext = if kind == "3d" { "glb" } else { "png" };
-        let target = crate::assets::check_target(path, ext)?;
-        let mut args = vec![if kind == "3d" { "3d" } else { "imagen" }.to_string(), prompt.trim().to_string(), "-o".into(), target.clone()];
-        args.extend(opts);
+        let mut checked = vec![];
+        for j in jobs {
+            if j.prompt.trim().is_empty() {
+                bail!("Describe qué quieres generar");
+            }
+            let target = if j.path.trim().is_empty() { None } else { Some(crate::assets::check_target(&j.path, ext)?) };
+            checked.push((j.prompt.trim().to_string(), target, j.tag));
+        }
+        if checked.is_empty() {
+            bail!("No hay nada que generar");
+        }
+        let kind = if kind == "3d" { "3d" } else { "imagen" }.to_string();
         {
             let mut i = self.lock();
-            i.assets_running += 1;
-            i.log(format!("Assets: generando {target}…"));
+            i.assets_running += checked.len() as u32;
+            i.log(if checked.len() == 1 {
+                format!("Assets: generando {}…", checked[0].1.as_deref().unwrap_or("para la galería"))
+            } else {
+                format!("Assets: generando un lote de {}…", checked.len())
+            });
         }
         self.emit();
         let e = self.clone();
         thread::spawn(move || {
-            let out = Command::new("colmena-asset").args(&args).current_dir(&project).stdin(Stdio::null()).output();
-            let result = match out {
-                Ok(o) if o.status.success() => {
-                    let committed = git(&project, &["add", "--", &target])
-                        .and_then(|_| git(&project, &["commit", "-q", "--no-verify", "-m", &format!("colmena: asset {target}"), "--", &target]));
-                    Ok(committed.is_ok())
+            let (mut ok, mut failed) = (vec![], vec![]);
+            for (prompt, target, tag) in checked {
+                let mut args = vec![kind.clone(), prompt.clone()];
+                if let Some(t) = &target {
+                    args.extend(["-o".to_string(), t.clone()]);
                 }
-                Ok(o) => Err(tail(&String::from_utf8_lossy(&o.stderr), 600)),
-                Err(err) => Err(err.to_string()),
-            };
-            let mut i = e.lock();
-            i.assets_running = i.assets_running.saturating_sub(1);
-            match result {
-                Ok(committed) => {
-                    i.log(format!("Assets: {target} listo{}", if committed { " (con commit)" } else { "" }));
-                    i.chat_note(format!("El usuario generó el asset {target} desde la galería"), false);
+                if let Some(t) = &tag {
+                    args.extend(["--etiqueta".to_string(), t.clone()]);
                 }
-                Err(err) => {
-                    i.need(None, "asset", format!("No se pudo generar {target}: {err}"));
-                    i.log(format!("Assets: falló {target}"));
+                args.extend(opts.iter().cloned());
+                let out = Command::new("colmena-asset").args(&args).current_dir(&project).stdin(Stdio::null()).output();
+                let name = target.clone().unwrap_or_else(|| short(&prompt, 40));
+                let result = match out {
+                    Ok(o) if o.status.success() => Ok(target.as_ref().is_some_and(|t| {
+                        git(&project, &["add", "--", t])
+                            .and_then(|_| git(&project, &["commit", "-q", "--no-verify", "-m", &format!("colmena: asset {t}"), "--", t]))
+                            .is_ok()
+                    })),
+                    Ok(o) => Err(tail(&String::from_utf8_lossy(&o.stderr), 600)),
+                    Err(err) => Err(err.to_string()),
+                };
+                let mut i = e.lock();
+                i.assets_running = i.assets_running.saturating_sub(1);
+                match result {
+                    Ok(committed) => {
+                        i.log(format!("Assets: {name} listo{}", if committed { " (con commit)" } else { "" }));
+                        ok.push(name);
+                    }
+                    Err(err) => {
+                        i.need(None, "asset", format!("No se pudo generar {name}: {err}"));
+                        i.log(format!("Assets: falló {name}"));
+                        failed.push(name);
+                    }
+                }
+                drop(i);
+                e.emit();
+            }
+            if !ok.is_empty() {
+                let mut i = e.lock();
+                i.chat_note(format!("El usuario generó desde Colmena: {}", ok.join(", ")), false);
+                if ok.len() + failed.len() > 1 {
+                    i.notify(format!("Lote de assets terminado: {} listos{}", ok.len(), if failed.is_empty() { String::new() } else { format!(", {} fallaron", failed.len()) }));
                 }
             }
-            drop(i);
-            e.emit();
         });
         Ok(())
     }
@@ -2267,6 +2412,14 @@ una herramienta de terminal, una web local), asegúrate de que en la raíz hay u
 instalado para este usuario, sin sudo y sin preguntar nada, y que se puede ejecutar varias veces: por ejemplo, para \
 una app de escritorio, el ejecutable en ~/.local/bin y su lanzador .desktop con icono en ~/.local/share/applications. \
 Si ya existe, compruébalo y corrígelo. Si el proyecto no es algo que se instale (una librería), no lo crees.\n\
+5. Al final, deja el trabajo ORGANIZADO en la pizarra del usuario (la pestaña Pizarra de Colmena) con `colmena-pizarra`: \
+lee `colmena-pizarra --help`, escribe un JSON y ejecuta `colmena-pizarra montar archivo.json` (el JSON fuera del proyecto, \
+por ejemplo en /tmp, para no meterlo en el commit). Un tablero nuevo, «Resumen: <objetivo en pocas palabras>», con: un \
+resumen corto; columnas como «Qué hay ahora» (una nota por parte, con lo importante), «Cómo se ve» (las capturas, \
+`{{\"tipo\": \"capturas\"}}`, si es un juego), «Assets» (los de la galería que se usaron, por su ruta), «Cómo está hecho» \
+(las piezas principales unidas con líneas con texto: quién usa a quién), «Problemas conocidos» y «Siguiente hito \
+propuesto» (una tarjeta de tareas con 4-8 pasos concretos para seguir, pensados a partir de lo que pide el proyecto y de \
+lo que falta). Escribe para el usuario, en español, claro y breve; nada de volcar código.\n\
 No reescribas lo que funciona ni cambies el estilo: solo corrige errores. No preguntes, decide tú. \
 Al terminar, haz commit de las correcciones en esta rama, con un mensaje que resuma qué arreglaste. \
 Si no encuentras nada que corregir, no cambies nada y termina."
@@ -2322,6 +2475,11 @@ Antes de cada mensaje Colmena puede añadir «Novedades de Colmena»: lo que pas
 objetivos terminados). Úsalas para responder con el estado real. Cuando el mensaje sea «Colmena: hay novedades importantes…», \
 lo envía Colmena por el usuario: resume en pocas líneas qué terminó o falló, y propone el siguiente paso (reintentar, \
 arreglarlo tú si es pequeño, un objetivo nuevo…) sin empezar trabajo grande hasta que el usuario lo apruebe.\n\
+Pizarra: el usuario organiza ideas en la pestaña Pizarra de Colmena. Con `colmena-pizarra leer` ves lo que tiene \
+(úsalo cuando hable de sus ideas, notas o planes), y con `colmena-pizarra montar archivo.json` le montas un tablero \
+(esquemas, resúmenes, propuestas, comparativas…) con notas, tareas, columnas, imágenes, capturas, assets y modelos 3D unidos \
+con líneas; `colmena-pizarra --help` explica el JSON. Cuando pida un esquema, un resumen o que le organices algo, hazlo \
+ahí. Si te pasa notas de la pizarra para repartirlas, conviértelas en un objetivo o en tareas del inbox.\n\
 No hagas push, ni pull requests, ni tags, ni despliegues. No modifiques .colmena/board.json a mano."
         .to_string()
 }
@@ -2402,9 +2560,76 @@ Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
     Ok(plan.tasks)
 }
 
+#[derive(serde::Deserialize)]
+pub struct AssetJob {
+    pub prompt: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
+/// What the balance-testing agent has to do.
+fn balance_prompt(godot: bool, when: &str) -> String {
+    let run = if godot {
+        "sin ventana con `godot --headless --path . -s tests/bot/bot_balance.gd` (antes `godot --headless --path . --import` si \
+hace falta)"
+    } else {
+        "sin ventana, desde la terminal"
+    };
+    format!(
+        "Prueba de balance automática del juego. Eres un probador: tu trabajo es MEDIR cómo progresa una partida, no cambiar el \
+juego.\n\
+1. Lee el diseño (DISENO.md o similar), .colmena/memory.md y el código de la simulación (economía, recetas, costes, mejoras, \
+desbloqueos, progreso offline) para entender cómo se juega.\n\
+2. Escribe un bot en tests/bot/ (si ya existe, mejóralo) que juegue SOLO, {run}, usando la simulación REAL del juego (sus \
+clases y datos, no una copia de las fórmulas) y acelerando el tiempo. Que juegue como una persona razonable: construye lo que \
+le hace progresar, mejora cuando le compensa, conecta la logística, y no hace trampas. Simula al menos el equivalente a 2 \
+horas de juego (más si va rápido) y también una vuelta tras unas horas offline si el juego lo tiene.\n\
+3. Que imprima una línea por cada minuto simulado (recursos, producción por segundo, edificios, población, dinero) y los \
+hitos (primera vez que construye o desbloquea algo, con el minuto).\n\
+4. Ejecútalo y analiza los datos: atascos (minutos sin nada útil que comprar), recursos que se acumulan sin uso, recursos que \
+siempre faltan, costes que crecen demasiado rápido o demasiado despacio, cuánto se tarda en cada hito, si el offline da \
+demasiado o muy poco, y cualquier bug (números negativos, NaN, errores, cosas imposibles). Si cambias la estrategia del bot \
+para descartar que el atasco sea culpa suya, dilo.\n\
+5. NO toques los valores ni el código del juego: solo el bot (haz commit de tests/bot/ al terminar).\n\
+6. Deja el informe en la pizarra del usuario con `colmena-pizarra montar` (lee `colmena-pizarra --help`; el JSON en /tmp): \
+tablero «Balance {when}» con un resumen de 3-4 líneas; columnas «Cómo fue la partida» (minuto de cada hito), «Problemas» \
+(una nota por problema, con los datos que lo demuestran) y «Propuestas» (una tarjeta de tareas con cambios concretos, con \
+valores: «coste de X de 50 a 35»), ordenadas por importancia. Escribe para el usuario, en español, claro y sin código. \
+Termina con un resumen corto de lo mismo."
+    )
+}
+
+/// The text of a desktop notification: the news, at most four lines.
+fn desktop_body(news: &[String]) -> String {
+    let mut lines: Vec<String> = news.iter().take(4).map(|n| n.chars().take(160).collect()).collect();
+    if news.len() > 4 {
+        lines.push(format!("…y {} novedades más", news.len() - 4));
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn balance_prompt_runs_the_game_headless_and_reports() {
+        let p = super::balance_prompt(true, "16/12 20:00");
+        assert!(p.contains("godot --headless --path . -s tests/bot/bot_balance.gd"));
+        assert!(p.contains("Balance 16/12 20:00") && p.contains("colmena-pizarra montar") && p.contains("NO toques"));
+        assert!(!super::balance_prompt(false, "x").contains("godot"));
+    }
+
+    #[test]
+    fn desktop_body_keeps_it_short() {
+        let news: Vec<String> = (1..=6).map(|n| format!("novedad {n}")).collect();
+        let body = super::desktop_body(&news);
+        assert_eq!(body.lines().count(), 5);
+        assert!(body.ends_with("…y 2 novedades más"));
+        assert_eq!(super::desktop_body(&["x".repeat(500)]).chars().count(), 160);
+    }
 
     #[test]
     fn play_command_detects_godot() {
@@ -2470,6 +2695,7 @@ mod routing_tests {
         let p = final_review_prompt("Hacer un navegador", "- A\n- B", "npm run check");
         assert!(p.contains("npm run check") && p.contains("- B") && p.contains("Hacer un navegador"));
         assert!(final_review_prompt("x", "", "").contains("compilación y los tests"));
+        assert!(p.contains(r#"{"tipo": "capturas"}"#) && p.contains("colmena-pizarra montar"));
         assert_eq!(short("abcdef", 3), "abc…");
         assert_eq!(short("línea uno\nlínea dos", 60), "línea uno");
     }

@@ -76,6 +76,7 @@ export interface Settings {
   install_cmd: string;
   play_cmd: string;
   chat_alerts: boolean;
+  desktop_alerts: boolean;
 }
 
 export interface Need {
@@ -124,6 +125,7 @@ export interface Asset {
   capturas?: string[];
   errores?: string[];
   commit?: string;
+  etiqueta?: string;
 }
 
 export const api = {
@@ -132,7 +134,7 @@ export const api = {
   projectState: (path: string) => invoke<"ready" | "not_repo" | "no_commits">("project_state", { path }),
   prepareProject: (path: string) => invoke("prepare_project", { path }),
   lastProject: () => invoke<string | null>("last_project"),
-  plan: (objective: string, agent: string) => invoke("plan", { objective, agent }),
+  plan: (objective: string, agent: string | null) => invoke("plan", { objective, agent }),
   addTask: (t: { title: string; prompt: string; files: string[]; deps: string[]; agent: string }) =>
     invoke<string>("add_task", t),
   updateSettings: (settings: Settings) => invoke("update_settings", { settings }),
@@ -162,11 +164,13 @@ export const api = {
   pizarraWrite: (json: string) => invoke("pizarra_write", { json }),
   pizarraImage: (data: string) => invoke<string>("pizarra_image", { data }),
   pizarraFile: (name: string) => invoke<string>("pizarra_file", { name }),
+  balanceTest: () => invoke<string>("balance_test"),
   capture: (note: string) => invoke("capture", { note }),
   assetStyle: () => invoke<string>("asset_style"),
   setAssetStyle: (text: string) => invoke("set_asset_style", { text }),
   assetData: (name: string) => invoke<string>("asset_data", { name }),
-  assetGenerate: (a: { kind: string; prompt: string; path: string; opts: string[] }) => invoke("asset_generate", a),
+  assetGenerate: (a: { kind: string; prompt: string; path: string; opts: string[]; tag?: string }) => invoke("asset_generate", a),
+  assetBatch: (kind: string, jobs: { prompt: string; path: string }[], opts: string[]) => invoke("asset_batch", { kind, jobs, opts }),
   stopPlay: () => invoke("stop_play"),
   chatStart: (fresh: boolean) => invoke("chat_start", { fresh }),
   readMemory: () => invoke<string>("read_memory"),

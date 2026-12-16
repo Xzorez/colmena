@@ -184,6 +184,15 @@ export default function App() {
             ▶ Jugar
           </button>
         )}
+        {snap.play_cmd && (
+          <button
+            className="ghost"
+            onClick={() => run(api.balanceTest())}
+            title="Un agente juega solo con un bot, mide la economía y te deja el informe y propuestas en la pizarra (no cambia el juego)"
+          >
+            Probar balance
+          </button>
+        )}
         {!snap.board.paused && !snap.board.night && (
           <button className="ghost" onClick={() => run(api.setPaused(true))} title="No arrancar tareas nuevas">
             Pausar
@@ -658,6 +667,14 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
         <small className="muted">
           Cuando termina un objetivo o algo falla, Colmena le pide al orquestador que te lo cuente y te proponga el siguiente
           paso (en cuanto esté libre y no estés escribiendo). El resto de novedades las recibe con tu siguiente mensaje.
+        </small>
+        <label className="check">
+          <input type="checkbox" checked={s.desktop_alerts} onChange={(e) => set("desktop_alerts", e.target.checked)} />
+          Avisos en el escritorio
+        </label>
+        <small className="muted">
+          Si Colmena no está delante, te llega una notificación cuando termina un objetivo, algo falla o te necesita. Al pulsarla
+          vuelves a Colmena.
         </small>
         <label className="check">
           <input type="checkbox" checked={s.auto_install} onChange={(e) => set("auto_install", e.target.checked)} />

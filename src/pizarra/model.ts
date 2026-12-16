@@ -35,14 +35,18 @@ export interface Item {
   /** Image file: a gallery file or one pasted on the whiteboard. */
   file?: string;
   from?: "galeria" | "pizarra";
-  /** Model of a 3D card (gallery file). */
+  /** Model of a 3D card, and where it is (default: the gallery). */
   glb?: string;
+  glbFrom?: "galeria" | "pizarra";
   /** Cards stacked in a column, top to bottom. */
   children?: string[];
   /** The column holding this card. */
   parent?: string;
   /** The board a board card opens. */
   board?: string;
+  /** An image or model being generated from this note: the gallery tag to wait for, and what it is. */
+  generating?: string;
+  genKind?: "imagen" | "3d";
   /** Sketch: polylines [x0, y0, x1, y1, …] in card coordinates, with their colour. */
   strokes?: { c: string; p: number[] }[];
 }
@@ -76,6 +80,27 @@ export interface Data {
 }
 
 export const ROOT = "inicio";
+
+/** What `colmena-pizarra montar` adds: per board, new items and links (and the name of a new board). */
+export interface Op {
+  id: string;
+  boards: Record<string, { name?: string; view?: View; items?: Item[]; links?: Link[] }>;
+}
+
+/** Applies an op; what is already there (same id) is left alone, so applying twice is harmless. */
+export function applyOp(d: Data, op: Op): Data {
+  const boards = { ...d.boards };
+  for (const [id, ch] of Object.entries(op.boards)) {
+    const b = boards[id] ?? { name: ch.name ?? "Tablero", items: [], links: [], view: ch.view ?? { x: 80, y: 80, z: 1 } };
+    const has = new Set([...b.items.map((i) => i.id), ...b.links.map((l) => l.id)]);
+    boards[id] = {
+      ...b,
+      items: [...b.items, ...(ch.items ?? []).filter((i) => !has.has(i.id))],
+      links: [...b.links, ...(ch.links ?? []).filter((l) => !has.has(l.id))],
+    };
+  }
+  return { ...d, boards };
+}
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -197,6 +222,62 @@ export function renderText(src: string): string {
   }
   if (list) out.push("</ul>");
   return out.join("");
+}
+
+/** The cards as text for an agent: Markdown, in reading order, with images as paths it can open. */
+export function cardsText(b: Board, ids: string[]): string {
+  const byId = new Map(b.items.map((i) => [i.id, i]));
+  const order = (xs: Item[]) => [...xs].sort((p, q) => p.y - q.y || p.x - q.x);
+  const one = (it: Item, depth: number): string[] => {
+    const pre = "  ".repeat(depth);
+    switch (it.kind) {
+      case "titulo":
+        return [`${pre}# ${it.text ?? ""}`];
+      case "nota":
+        return (it.text ?? "").split("\n").map((l) => pre + l);
+      case "tareas":
+        return [
+          `${pre}${it.title || "Tareas"}:`,
+          ...(it.todos ?? []).filter((t) => t.text).map((t) => `${pre}- [${t.done ? "x" : " "}] ${t.text}`),
+        ];
+      case "columna":
+        return [`${pre}## ${it.title || "Columna"}`, ...(it.children ?? []).flatMap((c) => (byId.get(c) ? one(byId.get(c)!, depth) : []))];
+      case "enlace":
+        return [`${pre}Enlace: ${it.title ? it.title + " " : ""}${it.url ?? ""}`];
+      case "imagen":
+      case "captura":
+      case "modelo": {
+        const dir = it.from === "pizarra" ? ".colmena/pizarra" : ".colmena/assets";
+        const glb = it.glb ? ` (modelo 3D: ${it.glbFrom === "pizarra" ? ".colmena/pizarra" : ".colmena/assets"}/${it.glb})` : "";
+        return [`${pre}[${it.kind}${it.title ? ": " + it.title : ""}] ${it.file ? dir + "/" + it.file : ""}${glb}`];
+      }
+      case "color":
+        return [`${pre}Color ${it.title ?? ""} ${it.text ?? ""}`];
+      case "tablero":
+        return [`${pre}(tablero enlazado)`];
+      case "boceto":
+        return [`${pre}(un boceto a mano)`];
+    }
+  };
+  const chosen = order(ids.map((id) => byId.get(id)).filter((i): i is Item => !!i));
+  const parts = chosen.map((it) => one(it, 0).join("\n"));
+  const label = (id: string) => {
+    const it = byId.get(id);
+    return it ? (it.title || it.text || it.kind).split("\n")[0].slice(0, 40) : id;
+  };
+  const inside = new Set(chosen.flatMap((i) => [i.id, ...(i.children ?? [])]));
+  const lines = b.links.filter((l) => inside.has(l.from) && inside.has(l.to));
+  if (lines.length) parts.push("Relaciones:\n" + lines.map((l) => `- «${label(l.from)}» → «${label(l.to)}»${l.label ? ` (${l.label})` : ""}`).join("\n"));
+  return parts.join("\n\n").trim();
+}
+
+/** A note as a prompt for the image generator: plain text. */
+export function promptText(src: string): string {
+  return src
+    .replace(/[#*`>]/g, "")
+    .replace(/^\s*[-+]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function domain(url: string): string {

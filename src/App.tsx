@@ -173,6 +173,9 @@ export default function App() {
         <button className={chatOpen ? "ghost on" : "ghost"} onClick={toggleChat} title="Mostrar u ocultar el chat con el orquestador">
           Orquestador
         </button>
+        <button className="ghost" onClick={() => api.openPizarra()} title="Pizarra de ideas en su propia ventana">
+          Pizarra
+        </button>
         <button className="ghost" onClick={() => setModal("assets")}>
           Galería{snap.assets_running > 0 && " …"}
         </button>

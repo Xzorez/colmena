@@ -56,3 +56,13 @@ NoctQ y Pixal3D no caben juntos en 30 GB de RAM: la herramienta libera ComfyUI a
 `herramientas/colmena-captura`: ejecuta el proyecto Godot en gamescope headless (GPU real, sin ventana) con
 `--write-movie`, con XDG_DATA_HOME aparte (no toca partidas), y deja N capturas en la galería con los errores del
 juego. Se ejecuta tras cada integración, desde «Galería → Capturas» y en la revisión final (Claude mira los PNG).
+
+## Pizarra (0.13.0)
+
+Botón «Pizarra» → ventana aparte (label `pizarra`, `index.html#pizarra`) inspirada en Milanote: notas con Markdown
+ligero, listas de tareas, títulos, enlaces, columnas (se arrastran tarjetas dentro), tableros dentro de tableros
+(con migas de pan), bocetos a mano, muestras de color, imágenes pegadas o arrastradas, y assets/modelos 3D/capturas
+desde el panel de la galería (los modelos se giran con three.js). Líneas entre tarjetas desde el punto del borde, con
+texto, color, flecha y sentido. Colores de tarjeta, selección múltiple, copiar/pegar, duplicar (Ctrl+D), deshacer,
+búsqueda en todos los tableros (Ctrl+F), zoom con Ctrl+rueda. Se guarda sola en `.colmena/pizarra.json`; las
+imágenes pegadas van a `.colmena/pizarra/`.

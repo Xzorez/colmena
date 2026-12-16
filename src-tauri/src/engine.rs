@@ -1894,6 +1894,22 @@ Reglas:\n\
         Ok(())
     }
 
+    pub fn pizarra_read(&self) -> Result<String> {
+        Ok(crate::assets::pizarra_read(&self.lock().dir()?))
+    }
+
+    pub fn pizarra_write(&self, json: &str) -> Result<()> {
+        crate::assets::pizarra_write(&self.lock().dir()?, json)
+    }
+
+    pub fn pizarra_image(&self, data_url: &str) -> Result<String> {
+        crate::assets::pizarra_image(&self.lock().dir()?, data_url)
+    }
+
+    pub fn pizarra_file(&self, name: &str) -> Result<String> {
+        crate::assets::pizarra_file(&self.lock().dir()?, name)
+    }
+
     pub fn assets_list(&self) -> Result<Vec<serde_json::Value>> {
         Ok(crate::assets::list(&self.lock().dir()?))
     }

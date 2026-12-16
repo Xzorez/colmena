@@ -104,12 +104,90 @@ pub fn list(project: &Path) -> Vec<serde_json::Value> {
 
 /// A gallery file as a data URL, to show it in the window.
 pub fn data_url(project: &Path, name: &str) -> Result<String> {
+    file_url(&gallery(project), name)
+}
+
+/// A file of `dir` (plain name, no paths) as a data URL.
+pub fn file_url(dir: &Path, name: &str) -> Result<String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) || name.starts_with('.') {
         bail!("nombre no válido");
     }
-    let bytes = fs::read(gallery(project).join(name)).with_context(|| format!("no existe {name}"))?;
-    let mime = if name.ends_with(".png") { "image/png" } else { "application/octet-stream" };
+    let bytes = fs::read(dir.join(name)).with_context(|| format!("no existe {name}"))?;
+    let mime = match name.rsplit('.').next().unwrap_or("") {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "glb" => "model/gltf-binary",
+        _ => "application/octet-stream",
+    };
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
+}
+
+// ------------------------------------------------------------------ pizarra
+
+fn pizarra_dir(project: &Path) -> PathBuf {
+    project.join(".colmena/pizarra")
+}
+
+/// The whiteboard of the project (JSON), or "" if it has none yet.
+pub fn pizarra_read(project: &Path) -> String {
+    fs::read_to_string(project.join(".colmena/pizarra.json")).unwrap_or_default()
+}
+
+pub fn pizarra_write(project: &Path, json: &str) -> Result<()> {
+    serde_json::from_str::<serde_json::Value>(json).context("la pizarra no es JSON válido")?;
+    let path = project.join(".colmena/pizarra.json");
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Stores an image pasted on the whiteboard (a data URL) and returns its file name.
+pub fn pizarra_image(project: &Path, data_url: &str) -> Result<String> {
+    let (head, data) = data_url.split_once(',').context("imagen no válida")?;
+    let ext = match head {
+        h if h.contains("image/png") => "png",
+        h if h.contains("image/jpeg") => "jpg",
+        h if h.contains("image/webp") => "webp",
+        h if h.contains("image/gif") => "gif",
+        _ => bail!("solo se pueden pegar imágenes PNG, JPEG, WebP o GIF"),
+    };
+    let bytes = unbase64(data).context("imagen dañada")?;
+    let dir = pizarra_dir(project);
+    fs::create_dir_all(&dir)?;
+    let name = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
+    fs::write(dir.join(&name), bytes)?;
+    Ok(name)
+}
+
+pub fn pizarra_file(project: &Path, name: &str) -> Result<String> {
+    file_url(&pizarra_dir(project), name)
+}
+
+fn unbase64(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let clean: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').collect();
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&bytes[..chunk.len().saturating_sub(1)]);
+    }
+    Some(out)
 }
 
 fn base64(data: &[u8]) -> String {
@@ -152,6 +230,14 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    #[test]
+    fn unbase64_reverses_base64() {
+        for sample in [&b""[..], b"f", b"fo", b"foo", b"foobar", &[0xff, 0xfe, 0x00, 0x01]] {
+            assert_eq!(unbase64(&base64(sample)).unwrap(), sample);
+        }
+        assert!(unbase64("**").is_none());
     }
 
     #[test]

@@ -203,6 +203,11 @@ fn set_asset_style(engine: Eng, text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn capture(engine: Eng, note: String) -> Result<(), String> {
+    engine.capture(&note).map_err(err)
+}
+
+#[tauri::command]
 fn play(engine: Eng) -> Result<(), String> {
     engine.play().map_err(err)
 }
@@ -323,6 +328,7 @@ pub fn run() {
             asset_data,
             asset_generate,
             asset_style,
+            capture,
             set_asset_style,
             read_memory,
             write_memory

@@ -31,6 +31,57 @@ function Big({ name, onClose }: { name: string; onClose: () => void }) {
   );
 }
 
+function Shot({ name, onOpen }: { name: string; onOpen: (name: string) => void }) {
+  const url = useData(name);
+  return (
+    <div className="shot" onClick={() => onOpen(name)}>
+      {url ? <img src={url} /> : <span className="muted small">…</span>}
+    </div>
+  );
+}
+
+function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unknown>) => void; onOpen: (name: string) => void }) {
+  return (
+    <div className="captures">
+      <div className="row">
+        <p className="muted small">
+          Colmena ejecuta el juego sin ventana y guarda unas capturas: después de cada integración, cuando las pides y cuando
+          Claude revisa el resultado. Tu partida guardada no se toca.
+        </p>
+        <div className="spacer" />
+        <button className="primary" onClick={() => run(api.capture("Capturas a mano"))}>
+          Sacar capturas ahora
+        </button>
+      </div>
+      {list.length === 0 && <p className="muted small">Todavía no hay capturas.</p>}
+      {list.map((a) => (
+        <div className="capture" key={a.id}>
+          <div className="capture-head">
+            <b>{a.prompt}</b>
+            <span className="muted small">
+              {new Date(a.fecha * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+              {a.commit && ` · ${a.commit}`}
+              {a.tarea && ` · tarea ${a.tarea}`}
+            </span>
+            {(a.errores?.length ?? 0) > 0 && <span className="difficulty d-hard">{a.errores!.length} errores</span>}
+          </div>
+          <div className="shots">
+            {(a.capturas ?? [a.archivo]).map((n) => (
+              <Shot key={n} name={n} onOpen={onOpen} />
+            ))}
+          </div>
+          {(a.errores?.length ?? 0) > 0 && (
+            <details className="small">
+              <summary>Errores del juego</summary>
+              <pre className="mono">{a.errores!.join("\n")}</pre>
+            </details>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: Promise<unknown>) => void; onClose: () => void }) {
   const [list, setList] = useState<Asset[]>([]);
   const [kind, setKind] = useState<"imagen" | "3d">("imagen");
@@ -42,6 +93,7 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
   const [faces, setFaces] = useState(6000);
   const [ref, setRef] = useState("");
   const [big, setBig] = useState<string | null>(null);
+  const [tab, setTab] = useState<"assets" | "capturas">("assets");
   const [style, setStyle] = useState<string | null>(null);
   const [savedStyle, setSavedStyle] = useState("");
   useEffect(() => {
@@ -64,8 +116,22 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
     <div className="modal-bg" onClick={onClose}>
       <div className="modal wide assets island" onClick={(e) => e.stopPropagation()}>
         <h2>
-          Assets {snap.assets_running > 0 && <span className="badge">generando {snap.assets_running}</span>}
+          Galería {snap.assets_running > 0 && <span className="badge">trabajando {snap.assets_running}</span>}
         </h2>
+        <div className="row">
+          <div className="seg">
+            <button className={tab === "assets" ? "on" : ""} onClick={() => setTab("assets")}>
+              Assets
+            </button>
+            <button className={tab === "capturas" ? "on" : ""} onClick={() => setTab("capturas")}>
+              Capturas del juego
+            </button>
+          </div>
+        </div>
+        {tab === "capturas" ? (
+          <Captures list={list.filter((a) => a.tipo === "captura")} run={run} onOpen={setBig} />
+        ) : (
+          <>
         <p className="muted small">
           Imágenes con NoctQ y modelos 3D con Pixal3D, en tu ComfyUI. El orquestador y los agentes usan lo mismo con{" "}
           <code>colmena-asset</code>; todo lo generado aparece aquí. Lo que generes desde aquí va a la rama principal con su commit.
@@ -149,8 +215,8 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
           </div>
         </div>
         <div className="asset-grid">
-          {list.length === 0 && <p className="muted small">Todavía no hay nada generado en este proyecto.</p>}
-          {list.map((a) => (
+          {list.filter((a) => a.tipo !== "captura").length === 0 && <p className="muted small">Todavía no hay nada generado en este proyecto.</p>}
+          {list.filter((a) => a.tipo !== "captura").map((a) => (
             <div className="asset-card" key={a.id}>
               <Thumb a={a} onOpen={setBig} />
               <div className="asset-meta">
@@ -168,6 +234,8 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
             </div>
           ))}
         </div>
+          </>
+        )}
         <div className="row">
           <div className="spacer" />
           <button className="ghost" onClick={onClose}>

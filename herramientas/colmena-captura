@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""colmena-captura: capturas del juego (Godot) sin abrir ventanas, para ver cómo se ve.
+
+  colmena-captura                 # 3 capturas durante los primeros 8 s
+  colmena-captura --segundos 15 --fotos 5
+
+Ejecuta el proyecto de la carpeta actual (también un worktree de Colmena) en una pantalla virtual con
+la gráfica real (gamescope headless) y graba fotogramas con el Movie Maker de Godot. Imprime las rutas
+de las capturas (PNG, se pueden abrir y mirar) y los errores que el juego escribió al ejecutarse.
+Usa una carpeta de datos aparte: nunca toca las partidas guardadas del usuario.
+Las capturas quedan también en la galería del proyecto (.colmena/assets) para verlas en Colmena.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="colmena-captura", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--segundos", type=float, default=8, help="tiempo de juego que se graba (por defecto 8)")
+    p.add_argument("--fotos", type=int, default=3, help="capturas repartidas en ese tiempo (por defecto 3)")
+    p.add_argument("--tam", default="1600x900", help="resolución (por defecto 1600x900)")
+    p.add_argument("--nota", default="", help="texto que acompaña a las capturas en la galería")
+    a = p.parse_args()
+
+    try:
+        raiz = Path(git("rev-parse", "--show-toplevel"))
+        principal = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        raiz, principal = Path.cwd(), None
+    if not (raiz / "project.godot").is_file():
+        sys.exit("colmena-captura solo sabe capturar proyectos de Godot (no hay project.godot en la raíz)")
+    for prog in ("godot", "gamescope"):
+        if not shutil.which(prog):
+            sys.exit(f"Falta {prog}")
+    try:
+        ancho, alto = (int(x) for x in a.tam.lower().split("x"))
+    except ValueError:
+        sys.exit("--tam tiene que ser ANCHOxALTO")
+    fps = 10
+    total = max(1, int(a.segundos * fps))
+    fotos = max(1, min(a.fotos, total))
+
+    if not (raiz / ".godot").is_dir():
+        print("Importando el proyecto (primera vez en esta carpeta)…", file=sys.stderr)
+        subprocess.run(["godot", "--headless", "--path", str(raiz), "--import"], capture_output=True, timeout=600)
+
+    with tempfile.TemporaryDirectory(prefix="colmena-captura-") as tmp:
+        tmp = Path(tmp)
+        env = dict(os.environ, XDG_DATA_HOME=str(tmp / "datos"))
+        cmd = ["gamescope", "--backend", "headless", "-W", str(ancho), "-H", str(alto), "-w", str(ancho), "-h", str(alto), "--",
+               "godot", "--path", str(raiz), "--audio-driver", "Dummy", "--write-movie", str(tmp / "f.png"),
+               "--fixed-fps", str(fps), "--quit-after", str(total)]
+        inicio = time.time()
+        try:
+            r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120 + a.segundos * 4)
+            salida = r.stdout + r.stderr
+        except subprocess.TimeoutExpired as e:
+            salida = (e.stdout or b"").decode(errors="replace") + (e.stderr or b"").decode(errors="replace")
+            print("El juego no terminó a tiempo (¿se cuelga?); uso lo que llegó a grabar", file=sys.stderr)
+        cuadros = sorted(tmp.glob("f*.png"))
+        if not cuadros:
+            print(salida[-3000:], file=sys.stderr)
+            sys.exit("No se grabó ningún fotograma: el juego no llegó a arrancar")
+        # Repartidas en el tiempo, siempre con el último fotograma.
+        elegidos = [cuadros[min(len(cuadros) - 1, round((k + 1) * len(cuadros) / fotos) - 1)] for k in range(fotos)]
+
+        destino = principal / ".colmena/assets" if principal else raiz / "capturas"
+        destino.mkdir(parents=True, exist_ok=True)
+        ident = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        rutas = []
+        for k, f in enumerate(elegidos):
+            nombre = f"{ident}.captura-{k + 1}.png"
+            shutil.copy(f, destino / nombre)
+            rutas.append(destino / nombre)
+
+    errores = [l.strip() for l in salida.splitlines()
+               if re.search(r"\b(SCRIPT ERROR|ERROR|Parse Error|WARNING)\b", l) and not re.search(r"gamescope|vulkan:|wd\.xic|xim server", l)]
+    try:
+        commit = git("-C", str(raiz), "rev-parse", "--short", "HEAD")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        commit = ""
+    if principal:
+        entrada = {"id": ident, "tipo": "captura", "ruta": "", "archivo": rutas[0].name, "capturas": [r.name for r in rutas],
+                   "prompt": a.nota or f"Capturas del juego ({commit})", "tarea": os.environ.get("COLMENA_TASK", ""),
+                   "fecha": int(time.time()), "commit": commit, "errores": errores[:30]}
+        with open(destino / "indice.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+
+    print(f"Grabados {a.segundos:g} s de juego en {time.time() - inicio:.0f} s. Capturas (ábrelas para verlas):")
+    for r, f in zip(rutas, elegidos):
+        segundo = int(re.sub(r"\D", "", f.stem) or 0) / fps
+        print(f"  {r}   (a los {segundo:.1f} s)")
+    if errores:
+        print(f"\nEl juego escribió {len(errores)} errores o avisos:")
+        for e in errores[:30]:
+            print("  " + e)
+    else:
+        print("\nEl juego no escribió errores.")
+
+
+if __name__ == "__main__":
+    main()

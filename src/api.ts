@@ -111,7 +111,7 @@ export interface Snapshot {
 
 export interface Asset {
   id: string;
-  tipo: "imagen" | "3d";
+  tipo: "imagen" | "3d" | "captura";
   ruta: string;
   archivo: string;
   prompt: string;
@@ -121,6 +121,9 @@ export interface Asset {
   concepto?: string;
   tam?: string;
   caras?: number;
+  capturas?: string[];
+  errores?: string[];
+  commit?: string;
 }
 
 export const api = {
@@ -155,6 +158,7 @@ export const api = {
   ollamaModels: () => invoke<string[]>("ollama_models"),
   play: () => invoke("play"),
   assetsList: () => invoke<Asset[]>("assets_list"),
+  capture: (note: string) => invoke("capture", { note }),
   assetStyle: () => invoke<string>("asset_style"),
   setAssetStyle: (text: string) => invoke("set_asset_style", { text }),
   assetData: (name: string) => invoke<string>("asset_data", { name }),

@@ -50,3 +50,9 @@ ComfyUI, PNG con transparencia), `3d` (concepto con NoctQ → Pixal3D → remesh
 vista previa de 4 lados) y `estilo` (texto común en `.colmena/assets/estilo.txt` que se añade a todo). Cada resultado
 se apunta en `.colmena/assets/indice.jsonl` del proyecto principal (también desde worktrees) y se ve en «Assets».
 NoctQ y Pixal3D no caben juntos en 30 GB de RAM: la herramienta libera ComfyUI al cambiar de uno a otro.
+
+## Capturas del juego (0.12.0)
+
+`herramientas/colmena-captura`: ejecuta el proyecto Godot en gamescope headless (GPU real, sin ventana) con
+`--write-movie`, con XDG_DATA_HOME aparte (no toca partidas), y deja N capturas en la galería con los errores del
+juego. Se ejecuta tras cada integración, desde «Galería → Capturas» y en la revisión final (Claude mira los PNG).

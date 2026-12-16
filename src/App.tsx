@@ -174,7 +174,7 @@ export default function App() {
           Orquestador
         </button>
         <button className="ghost" onClick={() => setModal("assets")}>
-          Assets{snap.assets_running > 0 && " …"}
+          Galería{snap.assets_running > 0 && " …"}
         </button>
         <button className="ghost" onClick={() => setModal("night")}>
           Noche

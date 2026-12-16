@@ -1789,6 +1789,7 @@ Reglas:\n\
         i.usage_queue.push(id.to_string());
         i.clear_needs(id);
         i.log(format!("Integrada en {main}: {}", task.title));
+        let capture = crate::assets::can_capture(project);
         if task.final_review {
             i.chat_note(format!("OBJETIVO TERMINADO: se integró «{}», con sus correcciones", task.title), true);
         } else {
@@ -1803,6 +1804,10 @@ Reglas:\n\
         let _ = git(project, &["worktree", "remove", "--force", &wt.display().to_string()]);
         let _ = git(project, &["branch", "-D", &task.branch()]);
         self.emit();
+        // A history of how the game looks, one set per landing.
+        if capture {
+            let _ = self.capture(&format!("Tras integrar «{}»", task.title));
+        }
         self.maybe_install(project, false);
     }
 
@@ -1848,6 +1853,40 @@ Reglas:\n\
                     i.need(None, "asset", format!("No se pudo generar {target}: {err}"));
                     i.log(format!("Assets: falló {target}"));
                 }
+            }
+            drop(i);
+            e.emit();
+        });
+        Ok(())
+    }
+
+    /// Screenshots of the main checkout, into the gallery. `note`: what they show.
+    pub fn capture(self: &Arc<Self>, note: &str) -> Result<()> {
+        let project = self.lock().dir()?;
+        if !crate::assets::can_capture(&project) {
+            bail!("Las capturas solo funcionan en proyectos de Godot, y necesitan gamescope");
+        }
+        {
+            let mut i = self.lock();
+            i.assets_running += 1;
+        }
+        self.emit();
+        let e = self.clone();
+        let note = note.to_string();
+        thread::spawn(move || {
+            let out = Command::new("colmena-captura").args(["--nota", &note]).current_dir(&project).stdin(Stdio::null()).output();
+            let mut i = e.lock();
+            i.assets_running = i.assets_running.saturating_sub(1);
+            match out {
+                Ok(o) if o.status.success() => {
+                    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+                    let errors = !text.contains("no escribió errores");
+                    i.log(format!("Capturas: {note}{}", if errors { " (el juego escribió errores)" } else { "" }));
+                }
+                Ok(o) => {
+                    i.log(format!("Capturas: no se pudieron sacar: {}", tail(&String::from_utf8_lossy(&o.stderr), 300)));
+                }
+                Err(err) => i.log(format!("Capturas: {err}")),
             }
             drop(i);
             e.emit();
@@ -2204,6 +2243,9 @@ Revisa el proyecto entero y corrige los errores que encuentres:\n\
 2. Busca fallos de integración entre las partes: contratos, tipos, imports, nombres de canales o eventos, rutas de archivos, \
 cosas que una parte llama y otra no implementa.\n\
 3. Busca bugs claros, stubs o TODO que se quedaron sin hacer y partes del objetivo que falten.\n\
+3b. Si es un juego de Godot, MÍRALO: ejecuta `colmena-captura` (lo arranca sin ventana), abre las capturas que imprime y \
+lee los errores. Comprueba que se ve lo que pide el objetivo (que no salga vacío, negro, sin el mundo, con la cámara mal o \
+con la interfaz rota) y corrígelo; vuelve a capturar para confirmarlo.\n\
 4. Colmena instala el proyecto al terminar ejecutando ./instalar.sh. Si el proyecto es algo que se usa (una app, \
 una herramienta de terminal, una web local), asegúrate de que en la raíz hay un instalar.sh que lo compila y lo deja \
 instalado para este usuario, sin sudo y sin preguntar nada, y que se puede ejecutar varias veces: por ejemplo, para \

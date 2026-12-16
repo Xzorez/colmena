@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TOOL: &str = include_str!("../../herramientas/colmena-asset");
+const CAPTURE_TOOL: &str = include_str!("../../herramientas/colmena-captura");
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
@@ -16,17 +17,25 @@ fn tool_path() -> PathBuf {
     home().join(".local/bin/colmena-asset")
 }
 
-/// Installs (or updates) the tool in ~/.local/bin, where the agents' PATH finds it.
+/// Installs (or updates) the tools in ~/.local/bin, where the agents' PATH finds them.
 pub fn install_tool() {
-    let path = tool_path();
-    if fs::read_to_string(&path).is_ok_and(|s| s == TOOL) {
-        return;
+    for (name, text) in [("colmena-asset", TOOL), ("colmena-captura", CAPTURE_TOOL)] {
+        let path = home().join(".local/bin").join(name);
+        if fs::read_to_string(&path).is_ok_and(|s| s == text) {
+            continue;
+        }
+        let _ = fs::create_dir_all(path.parent().unwrap());
+        if fs::write(&path, text).is_ok() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+        }
     }
-    let _ = fs::create_dir_all(path.parent().unwrap());
-    if fs::write(&path, TOOL).is_ok() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
-    }
+}
+
+/// Screenshots work for this project: a Godot game, and gamescope to run it without a window.
+pub fn can_capture(project: &Path) -> bool {
+    project.join("project.godot").is_file()
+        && Command::new("sh").args(["-c", "command -v gamescope"]).output().is_ok_and(|o| o.status.success())
 }
 
 /// The tool can work: it is installed and so is ComfyUI.
@@ -34,18 +43,23 @@ pub fn available() -> bool {
     tool_path().exists() && home().join("Work/comfyui/main.py").exists()
 }
 
-/// What the agents and the orchestrator are told about the tool.
-pub fn prompt_hint() -> &'static str {
+/// What the agents and the orchestrator are told about the tools.
+pub fn prompt_hint() -> String {
     if !available() {
-        return "";
+        return CAPTURE_HINT.to_string();
     }
-    "Assets con IA local: si la tarea necesita imágenes (iconos, sprites, texturas, fondos, UI) o modelos 3D, puedes \
+    format!("{CAPTURE_HINT}{ASSETS_HINT}")
+}
+
+const ASSETS_HINT: &str = "Assets con IA local: si la tarea necesita imágenes (iconos, sprites, texturas, fondos, UI) o modelos 3D, puedes \
 generarlos con `colmena-asset` (lee `colmena-asset --help`). `colmena-asset imagen \"descripción en inglés con el estilo\" \
 -o ruta.png [--tam 256x256] [--transparente]` tarda unos 20 s; `colmena-asset 3d \"descripción\" -o ruta.glb [--caras 6000]` \
 hace un modelo low-poly con texturas en ~1-2 min. Todo se dibuja con el estilo común del proyecto (`colmena-asset estilo` \
 lo muestra; no lo cambies sin que lo pida el usuario), así que describe solo el objeto. Si la tarea pide no usar assets o \
-hacerlo todo con código, respétalo.\n\n"
-}
+hacerlo todo con código, respétalo.\n\n";
+
+const CAPTURE_HINT: &str = "Ver el juego: en proyectos de Godot, `colmena-captura` lo ejecuta sin ventana, imprime las rutas \
+de unas capturas (ábrelas para mirarlas) y los errores del juego. Úsalo para comprobar lo visual de tu trabajo antes de entregar.\n\n";
 
 /// Frees ComfyUI's memory, for a local model that needs the GPU.
 pub fn free_comfy() {

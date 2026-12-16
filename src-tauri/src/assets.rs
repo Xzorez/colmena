@@ -52,12 +52,28 @@ pub fn prompt_hint() -> String {
     format!("{CAPTURE_HINT}{ASSETS_HINT}")
 }
 
-const ASSETS_HINT: &str = "Assets con IA local: si la tarea necesita imágenes (iconos, sprites, texturas, fondos, UI) o modelos 3D, puedes \
-generarlos con `colmena-asset` (lee `colmena-asset --help`). `colmena-asset imagen \"descripción en inglés con el estilo\" \
--o ruta.png [--tam 256x256] [--transparente]` tarda unos 20 s; `colmena-asset 3d \"descripción\" -o ruta.glb [--caras 6000]` \
-hace un modelo low-poly con texturas en ~1-2 min. Todo se dibuja con el estilo común del proyecto (`colmena-asset estilo` \
-lo muestra; no lo cambies sin que lo pida el usuario), así que describe solo el objeto. Si la tarea pide no usar assets o \
-hacerlo todo con código, respétalo.\n\n";
+const ASSETS_HINT: &str = "Assets con IA local (OBLIGATORIO): cuando la tarea necesite cualquier imagen (iconos, sprites, \
+texturas, fondos, UI) o modelo 3D, lo GENERAS TÚ con `colmena-asset` y lo dejas en el proyecto con su ruta final, cargado \
+por el juego y con commit. No dejes guías, listas de prompts ni huecos para que el usuario genere los assets, ni te quedes \
+en un respaldo dibujado con código: un respaldo puede quedar, pero los archivos reales tienen que existir al entregar. \
+`colmena-asset imagen \"descripción del objeto en inglés\" -o ruta.png [--tam 256x256] [--transparente]` tarda unos 20 s \
+(lee `colmena-asset --help`); `colmena-asset 3d \"descripción\" -o ruta.glb [--caras 6000]` hace un modelo low-poly con \
+texturas en ~1-2 min. Genera los de una misma familia (todos los iconos, todos los edificios) en la misma tarea, uno tras \
+otro, para que casen. Todo se dibuja con el estilo común del proyecto (`colmena-asset estilo` lo muestra; si está vacío y \
+eres el primero, fíjalo con una frase que describa el estilo visual del juego; si ya existe, no lo cambies sin que lo pida \
+el usuario), así que describe solo el objeto. Abre lo generado para mirarlo y repite con otra descripción o `--semilla` si \
+sale mal. Solo si la tarea pide expresamente no usar assets o hacerlo todo con código, respétalo; si `colmena-asset` falla \
+de verdad, di en tu entrega qué falta y por qué.\n\n";
+
+/// For the planner: tasks that need images or 3D models generate them, they never leave them to the user.
+pub fn planner_rule() -> &'static str {
+    if !available() {
+        return "";
+    }
+    "- Los agentes generan ellos mismos las imágenes y modelos 3D con la IA local (colmena-asset). Si el objetivo necesita \
+assets, la tarea que los usa los genera y los integra, con sus rutas finales en files; nunca planifiques que el usuario los \
+genere ni que se deje una lista de prompts. Agrupa los assets de una misma familia en una sola tarea para que casen.\n"
+}
 
 const CAPTURE_HINT: &str = "Ver el juego: en proyectos de Godot, `colmena-captura` lo ejecuta sin ventana, imprime las rutas \
 de unas capturas (ábrelas para mirarlas) y los errores del juego. Úsalo para comprobar lo visual de tu trabajo antes de entregar.\n\n";

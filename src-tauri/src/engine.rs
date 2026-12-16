@@ -2502,6 +2502,9 @@ cosas que una parte llama y otra no implementa.\n\
 3b. Si es un juego de Godot, MÍRALO: ejecuta `colmena-captura` (lo arranca sin ventana), abre las capturas que imprime y \
 lee los errores. Comprueba que se ve lo que pide el objetivo (que no salga vacío, negro, sin el mundo, con la cámara mal o \
 con la interfaz rota) y corrígelo; vuelve a capturar para confirmarlo.\n\
+3c. Assets que falten: si el juego intenta cargar imágenes o modelos que no existen (se queda en respaldos dibujados con \
+código), o alguien dejó una guía o lista de prompts para que el usuario los genere, genéralos tú con `colmena-asset` \
+(si está disponible) en sus rutas exactas y comprueba que el juego los carga.\n\
 4. Colmena instala el proyecto al terminar ejecutando ./instalar.sh. Si el proyecto es algo que se usa (una app, \
 una herramienta de terminal, una web local), asegúrate de que en la raíz hay un instalar.sh que lo compila y lo deja \
 instalado para este usuario, sin sudo y sin preguntar nada, y que se puede ejecutar varias veces: por ejemplo, para \
@@ -2595,6 +2598,7 @@ struct Plan {
 
 fn run_planner(project: &Path, objective: &str, agent: &str, settings: &Settings, max: usize) -> Result<Vec<PlannedTask>> {
     let memory = fs::read_to_string(memory_path(project)).unwrap_or_default();
+    let assets = crate::assets::planner_rule();
     let prompt = format!(
         "Eres el orquestador de un equipo de agentes de programación que trabajan en paralelo, cada uno en su propia \
 rama git y su propia copia del repositorio. Explora el repositorio lo justo para entenderlo (no modifiques nada) y \
@@ -2611,7 +2615,8 @@ pueden ir a la vez: júntalas o haz que una dependa de la otra.\n\
 \"easy\" para cambios mecánicos y bien acotados (tests, documentación, textos, traducciones, renombrar, retoques de estilo); \
 \"medium\" para trabajo concreto pero con algo de lógica (un componente, un endpoint, adaptar algo que ya existe); \
 \"hard\" para lo que exige criterio (arquitectura, bugs difíciles, cambios en muchos archivos, seguridad, concurrencia, \
-o cualquier cosa ambigua). Si dudas, sube un nivel.\n\n\
+o cualquier cosa ambigua). Si dudas, sube un nivel.\n\
+{assets}\n\
 Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
 {{\"tasks\":[{{\"id\":\"t1\",\"title\":\"título corto\",\"prompt\":\"instrucciones detalladas\",\"files\":[\"src/a.ts\"],\"deps\":[],\"difficulty\":\"medium\"}}]}}"
     );

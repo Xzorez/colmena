@@ -18,6 +18,9 @@ use tauri::{AppHandle, Emitter, Manager};
 const SCROLL_CAP: usize = 400_000;
 const IDLE_SECS: u64 = 45;
 const STALL_SECS: u64 = 90;
+/// How long an agent that ran out of quota is left aside.
+const AGENT_OUT_SECS: u64 = 5 * 3600;
+const FALLBACK_AGENT: &str = "claude";
 /// Terminal id of the always-open orchestrator chat. Not a task.
 pub const CHAT: &str = "orquestador";
 
@@ -30,6 +33,8 @@ struct Live {
     idle_flagged: bool,
     stall_checked: bool,
     events_offset: u64,
+    /// When it started (unix seconds), to read only the agent's errors from then on.
+    since: u64,
 }
 
 #[derive(Default)]
@@ -701,6 +706,7 @@ impl Engine {
                     last_output: Instant::now(),
                     idle_flagged: false,
                     stall_checked: false,
+                    since: now(),
                     events_offset,
                 },
             );
@@ -854,7 +860,18 @@ Reglas:\n\
     /// Starts (or resumes) the agent of a task. `message` replaces the task prompt.
     fn spawn_worker(self: &Arc<Self>, id: &str, message: Option<String>) -> Result<()> {
         let (project, task, settings) = {
-            let i = self.lock();
+            let mut i = self.lock();
+            // An agent out of quota hangs: its tasks go to Claude until it is back.
+            i.board.agent_out.retain(|_, until| *until > now());
+            let out = i.task(id).map(|t| t.agent.clone()).filter(|a| i.board.agent_out.contains_key(a));
+            if let Some(agent) = out {
+                if let Some(t) = i.task_mut(id) {
+                    t.agent = FALLBACK_AGENT.into();
+                    t.handoff = t.base.is_some();
+                }
+                let title = i.title(id);
+                i.log(format!("{title}: {agent} sigue sin uso disponible; la hace {FALLBACK_AGENT}"));
+            }
             let t = i.task(id).cloned().ok_or_else(|| anyhow!("tarea desconocida"))?;
             (i.dir()?, t, i.board.settings.clone())
         };
@@ -1362,7 +1379,7 @@ Reglas:\n\
                 // A headless agent that went quiet for long may have finished but hung on exit.
                 if headless && live.last_output.elapsed() > Duration::from_secs(STALL_SECS) && !live.stall_checked {
                     live.stall_checked = true;
-                    stalled.push(id.clone());
+                    stalled.push((id.clone(), live.since));
                 }
                 if idle {
                     live.idle_flagged = true;
@@ -1400,14 +1417,23 @@ Reglas:\n\
         for id in stops {
             self.evaluate(&id, false);
         }
-        for id in stalled {
-            let (project, base, active) = {
+        for (id, since) in stalled {
+            let (project, base, active, agent) = {
                 let i = self.lock();
                 let t = i.task(&id);
-                (i.project.clone(), t.and_then(|t| t.base.clone()), t.map(|t| t.status.active()).unwrap_or(false))
+                (
+                    i.project.clone(),
+                    t.and_then(|t| t.base.clone()),
+                    t.map(|t| t.status.active()).unwrap_or(false),
+                    t.map(|t| t.agent.clone()).unwrap_or_default(),
+                )
             };
             if let (Some(p), Some(base), true) = (project, base, active) {
-                if git::commits_since(&worktree(&p, &id), &base) > 0 {
+                let quota = crate::agents::quota_error(&agent, since, &run_dir(&p).join(format!("{id}.log")));
+                if let Some(why) = quota.filter(|_| git::commits_since(&worktree(&p, &id), &base) == 0) {
+                    self.agent_out_of_quota(&agent, &why);
+                    changed = true;
+                } else if git::commits_since(&worktree(&p, &id), &base) > 0 {
                     {
                         let mut i = self.lock();
                         if let Some(live) = i.live.remove(&id) {
@@ -1433,6 +1459,55 @@ Reglas:\n\
         self.night_tick();
         self.schedule();
         self.maybe_land();
+    }
+
+    /// An agent's account ran out (free limit, credits, rate limit): it hangs instead of exiting. Its running
+    /// tasks are closed and, with its pending ones, passed to Claude, which continues in the same worktree.
+    /// Colmena does not use that agent again for a few hours.
+    fn agent_out_of_quota(self: &Arc<Self>, agent: &str, why: &str) {
+        let mut i = self.lock();
+        i.board.agent_out.insert(agent.to_string(), now() + AGENT_OUT_SECS);
+        let ids: Vec<String> = i
+            .board
+            .tasks
+            .iter()
+            .filter(|t| t.agent == agent && matches!(t.status, Status::Pending | Status::Running | Status::Waiting))
+            .map(|t| t.id.clone())
+            .collect();
+        let mut moved = vec![];
+        for id in &ids {
+            if let Some(live) = i.live.remove(id) {
+                let mut k = live.killer;
+                let _ = k.kill();
+            }
+            if let Some(t) = i.task_mut(id) {
+                t.agent = FALLBACK_AGENT.into();
+                t.handoff = t.base.is_some();
+                t.status = Status::Pending;
+                t.note = format!("{agent} sin uso disponible: sigue {FALLBACK_AGENT}");
+                moved.push(format!("«{}»", t.title));
+            }
+            i.clear_needs(id);
+        }
+        let name = match agent {
+            "opencode" => "OpenCode",
+            "kilo" => "Kilo",
+            "local" => "El modelo local",
+            other => other,
+        };
+        let hours = AGENT_OUT_SECS / 3600;
+        let msg = format!(
+            "{name} se ha quedado sin uso disponible ({why}). {} {} a Claude, que sigue desde lo que ya había hecho. \
+Colmena no usará {name} durante {hours} h.",
+            if moved.len() == 1 { "Paso" } else { "Paso estas tareas" },
+            moved.join(", ")
+        );
+        i.log(msg.clone());
+        i.chat_note(msg.clone(), true);
+        i.notify(msg);
+        i.save();
+        drop(i);
+        self.emit();
     }
 
     /// Re-reads the usage of some tasks. Returns true if anything changed.

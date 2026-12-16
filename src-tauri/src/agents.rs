@@ -158,3 +158,92 @@ pub fn status() -> Vec<AgentInfo> {
         },
     ]
 }
+
+/// Phrases agents' providers use when the account cannot go on (quota, credits, rate limits).
+const OUT_OF_QUOTA: [&str; 9] = [
+    "free usage limit",
+    "usage limit reached",
+    "rate limit",
+    "rate_limit",
+    "insufficient_quota",
+    "quota exceeded",
+    "too many requests",
+    "add credits",
+    "out of credits",
+];
+
+/// Why a headless agent stopped answering, if its provider refused it after `since` (unix seconds):
+/// read from the agent's own log (OpenCode and Kilo keep one) and from the task's output.
+pub fn quota_error(agent: &str, since: u64, task_log: &std::path::Path) -> Option<String> {
+    let home = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default());
+    let dir = match agent {
+        "opencode" => Some(home.join(".local/share/opencode/log")),
+        "kilo" => Some(home.join(".local/share/kilo/log")),
+        _ => None,
+    };
+    let since_iso = chrono::DateTime::from_timestamp(since as i64, 0)?.format("%Y-%m-%dT%H:%M:%S").to_string();
+    let mut found = None;
+    if let Some(dir) = dir {
+        let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        files.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        for f in files.iter().rev().take(2) {
+            if let Some(why) = scan_agent_log(&tail_text(f, 400_000), &since_iso) {
+                found = Some(why);
+                break;
+            }
+        }
+    }
+    found.or_else(|| {
+        // The task's own output: only lines that read as errors, not code the agent wrote.
+        tail_text(task_log, 64_000).lines().rev().take(200).find_map(|l| {
+            let low = l.to_lowercase();
+            (low.contains("error") && OUT_OF_QUOTA.iter().any(|p| low.contains(p))).then(|| clean(l))
+        })
+    })
+}
+
+/// Error lines of an OpenCode/Kilo log (`timestamp=… level=ERROR …`) written after `since_iso`.
+fn scan_agent_log(text: &str, since_iso: &str) -> Option<String> {
+    text.lines().rev().take(4000).find_map(|l| {
+        let ts = l.strip_prefix("timestamp=")?.get(..19)?;
+        if ts < since_iso || !l.contains("level=ERROR") {
+            return None;
+        }
+        let low = l.to_lowercase();
+        OUT_OF_QUOTA.iter().any(|p| low.contains(p)).then(|| {
+            let msg = l.split("error=").last().unwrap_or(l).split(". ").next().unwrap_or(l);
+            clean(msg.trim_start_matches(|c| c == '"').trim_start_matches("AI_APICallError: "))
+        })
+    })
+}
+
+fn tail_text(path: &std::path::Path, max: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(max)));
+    let mut buf = vec![];
+    let _ = f.read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn clean(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
+    s.chars().take(160).collect::<String>().trim().to_string()
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_free_limit_after_the_start_only() {
+        let log = "timestamp=2026-12-16T19:30:10.593Z level=INFO run=1 message=evaluated\n\
+timestamp=2026-12-16T19:30:28.526Z level=ERROR run=1 message=\"stream error\" providerID=opencode error.error=\"AI_APICallError: Free usage limit reached. Free models work in OpenCode\"\n";
+        assert_eq!(scan_agent_log(log, "2026-12-16T19:00:00").as_deref(), Some("Free usage limit reached"));
+        assert_eq!(scan_agent_log(log, "2026-12-16T19:31:00"), None);
+        let kilo = "timestamp=2026-12-11T21:35:58.237Z level=ERROR run=2 message=process error=\"Add credits to continue, or switch to a free model\"";
+        assert!(scan_agent_log(kilo, "2026-12-11T21:00:00").unwrap().starts_with("Add credits"));
+        assert_eq!(scan_agent_log("timestamp=2026-12-16T19:30:28.526Z level=INFO rate limit", "2026-12-16T19:00:00"), None);
+    }
+}

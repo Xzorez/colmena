@@ -230,6 +230,9 @@ pub struct Board {
     /// Path of a morning report not read yet.
     #[serde(default)]
     pub unread_report: Option<String>,
+    /// Agents out of quota or credits, until when (unix seconds): their tasks go to Claude meanwhile.
+    #[serde(default)]
+    pub agent_out: std::collections::HashMap<String, u64>,
     /// Commit last installed, so the same result is not installed twice.
     #[serde(default)]
     pub installed_head: String,

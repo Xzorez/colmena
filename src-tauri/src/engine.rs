@@ -59,6 +59,8 @@ struct Inner {
     chat_input_at: Option<Instant>,
     /// The chat has answered a message since it started: no start-up dialog is on screen.
     chat_ready: bool,
+    /// Assets being generated from the gallery.
+    assets_running: u32,
 }
 
 impl Inner {
@@ -225,6 +227,7 @@ impl Engine {
             chat_busy: i.chat_busy,
             play_cmd: i.project.as_deref().and_then(|p| play_command(p, &i.board.settings)),
             playing: i.play.is_some(),
+            assets_running: i.assets_running,
         }
     }
 
@@ -805,6 +808,7 @@ TAREA: {title}\n\n{prompt}\n\n\
 Archivos que te pertenecen: {files}. Evita tocar otros archivos salvo que sea imprescindible.\n\n\
 Memoria compartida del equipo: .colmena/memory.md (en tu carpeta, git la ignora). Léela antes de empezar y añade al final lo que aprendas que sirva a \
 otros agentes (convenciones, decisiones, trampas).\n\n\
+{assets}\
 Reglas:\n\
 - No hagas push, ni abras pull requests, ni crees tags, ni despliegues. Colmena integra tu trabajo en local.\n\
 - Si necesitas una decisión del usuario, pregunta y espera su respuesta.\n\
@@ -812,6 +816,7 @@ Reglas:\n\
             branch = t.branch(),
             title = t.title,
             prompt = t.prompt,
+            assets = crate::assets::prompt_hint(),
         )
     }
 
@@ -824,6 +829,8 @@ Reglas:\n\
         };
         if task.agent == "local" {
             crate::agents::ensure_ollama()?;
+            // ComfyUI and a local model do not fit in the GPU together.
+            crate::assets::free_comfy();
         }
         let wt = worktree(&project, id);
         let resume = wt.exists() && task.base.is_some();
@@ -1053,7 +1060,7 @@ Reglas:\n\
             "--settings".into(),
             settings_file.display().to_string(),
             "--append-system-prompt".into(),
-            chat_prompt(),
+            format!("{}\n\n{}", chat_prompt(), crate::assets::prompt_hint().trim()),
         ];
         if resume {
             args.push("--resume".into());
@@ -1797,6 +1804,74 @@ Reglas:\n\
         let _ = git(project, &["branch", "-D", &task.branch()]);
         self.emit();
         self.maybe_install(project, false);
+    }
+
+    // ----------------------------------------------------------------- assets
+
+    /// Generates an asset into the main checkout from the gallery, and commits it so the
+    /// agents' new worktrees have it. `kind`: "imagen" or "3d".
+    pub fn asset_generate(self: &Arc<Self>, kind: &str, prompt: &str, path: &str, opts: Vec<String>) -> Result<()> {
+        let project = self.lock().dir()?;
+        if prompt.trim().is_empty() {
+            bail!("Describe qué quieres generar");
+        }
+        let ext = if kind == "3d" { "glb" } else { "png" };
+        let target = crate::assets::check_target(path, ext)?;
+        let mut args = vec![if kind == "3d" { "3d" } else { "imagen" }.to_string(), prompt.trim().to_string(), "-o".into(), target.clone()];
+        args.extend(opts);
+        {
+            let mut i = self.lock();
+            i.assets_running += 1;
+            i.log(format!("Assets: generando {target}…"));
+        }
+        self.emit();
+        let e = self.clone();
+        thread::spawn(move || {
+            let out = Command::new("colmena-asset").args(&args).current_dir(&project).stdin(Stdio::null()).output();
+            let result = match out {
+                Ok(o) if o.status.success() => {
+                    let committed = git(&project, &["add", "--", &target])
+                        .and_then(|_| git(&project, &["commit", "-q", "--no-verify", "-m", &format!("colmena: asset {target}"), "--", &target]));
+                    Ok(committed.is_ok())
+                }
+                Ok(o) => Err(tail(&String::from_utf8_lossy(&o.stderr), 600)),
+                Err(err) => Err(err.to_string()),
+            };
+            let mut i = e.lock();
+            i.assets_running = i.assets_running.saturating_sub(1);
+            match result {
+                Ok(committed) => {
+                    i.log(format!("Assets: {target} listo{}", if committed { " (con commit)" } else { "" }));
+                    i.chat_note(format!("El usuario generó el asset {target} desde la galería"), false);
+                }
+                Err(err) => {
+                    i.need(None, "asset", format!("No se pudo generar {target}: {err}"));
+                    i.log(format!("Assets: falló {target}"));
+                }
+            }
+            drop(i);
+            e.emit();
+        });
+        Ok(())
+    }
+
+    pub fn assets_list(&self) -> Result<Vec<serde_json::Value>> {
+        Ok(crate::assets::list(&self.lock().dir()?))
+    }
+
+    pub fn asset_style(&self) -> Result<String> {
+        Ok(crate::assets::style(&self.lock().dir()?))
+    }
+
+    pub fn set_asset_style(&self, text: &str) -> Result<()> {
+        let mut i = self.lock();
+        crate::assets::set_style(&i.dir()?, text)?;
+        i.log("Assets: estilo del proyecto guardado");
+        Ok(())
+    }
+
+    pub fn asset_data(&self, name: &str) -> Result<String> {
+        crate::assets::data_url(&self.lock().dir()?, name)
     }
 
     // ------------------------------------------------------------------- play

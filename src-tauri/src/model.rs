@@ -283,4 +283,6 @@ pub struct Snapshot {
     pub play_cmd: Option<String>,
     /// The game opened with "Jugar" is still running.
     pub playing: bool,
+    /// Assets being generated from the gallery right now.
+    pub assets_running: u32,
 }

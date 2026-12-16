@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""colmena-asset: assets de juego con la IA local (ComfyUI).
+
+  colmena-asset imagen "descripción" -o assets/iconos/madera.png [--tam 256x256] [--transparente]
+  colmena-asset 3d "descripción" -o assets/modelos/fundicion.glb [--caras 6000]
+  colmena-asset 3d --imagen concepto.png -o assets/modelos/fundicion.glb
+
+Imágenes: NoctQ (Qwen-Image 2.1), con transparencia real si se pide.
+3D: Pixal3D (imagen → malla con texturas PBR), reducida a low-poly, en GLB.
+Todo se dibuja con el estilo común del proyecto (colmena-asset estilo "…"), para que los assets casen.
+Lo generado se apunta en la galería del proyecto (.colmena/assets) para verlo en Colmena.
+"""
+import argparse
+import datetime
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
+COMFY_DIR = Path(os.environ.get("COMFY_DIR", Path.home() / "Work/comfyui"))
+
+MODELO = "NoctQ_V4_fp16.safetensors"
+TEXTO = "qwen3vl_8b_int8_convrot.safetensors"
+VAE = "qwen_image_2.1_vae_bf16.safetensors"
+LORA_RAPIDA = "p_q_image_2.1_8_steps_v0.1_comfyui_bf16.safetensors"
+RGBA_INICIO = "This is an RGBA format image with transparency. "
+RGBA_FIN = " The image has an alpha channel and a transparent background."
+# Lo que hace que una imagen sirva de entrada al 3D: un solo objeto entero, centrado, sin recortes.
+OBJETO_3D = (" A single isolated 3D game asset, the whole object fully visible and centered with margin around it,"
+             " three-quarter view from slightly above, even soft lighting, no ground, no shadow, no text.")
+
+
+def aviso(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------ ComfyUI
+
+def disponible():
+    try:
+        urllib.request.urlopen(URL + "/system_stats", timeout=2)
+        return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def asegurar_comfy():
+    if disponible():
+        return
+    aviso("Arrancando ComfyUI…")
+    subprocess.run(["systemctl", "--user", "start", "comfyui"], check=False)
+    for _ in range(120):
+        if disponible():
+            return
+        time.sleep(1)
+    sys.exit("ComfyUI no arrancó (systemctl --user status comfyui)")
+
+
+ESTADO = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "colmena-asset/ultimo"
+
+
+def preparar(tipo):
+    """NoctQ y Pixal3D no caben a la vez en la RAM (30 GB): al cambiar de uno a otro, ComfyUI
+    descarga lo que tenga. Varias imágenes seguidas no recargan nada."""
+    try:
+        ultimo = ESTADO.read_text().strip()
+    except OSError:
+        ultimo = ""
+    if ultimo != tipo:
+        req = urllib.request.Request(URL + "/free", json.dumps({"unload_models": True, "free_memory": True}).encode(),
+                                     {"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            time.sleep(2)
+        except (urllib.error.URLError, OSError):
+            pass
+    ESTADO.parent.mkdir(parents=True, exist_ok=True)
+    ESTADO.write_text(tipo)
+
+
+def subir(ruta: Path) -> str:
+    """Copia una imagen a la carpeta input de ComfyUI y devuelve su nombre allí."""
+    nombre = f"colmena/{uuid.uuid4().hex[:8]}_{ruta.name}"
+    destino = COMFY_DIR / "input" / nombre
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ruta, destino)
+    return nombre
+
+
+def ejecutar(grafo):
+    datos = json.dumps({"prompt": grafo, "client_id": str(uuid.uuid4())}).encode()
+    req = urllib.request.Request(URL + "/prompt", datos, {"Content-Type": "application/json"})
+    try:
+        pid = json.load(urllib.request.urlopen(req))["prompt_id"]
+    except urllib.error.HTTPError as e:
+        sys.exit(f"ComfyUI rechazó el trabajo: {e.read().decode()[:1500]}")
+    inicio = time.time()
+    while True:
+        try:
+            historial = json.load(urllib.request.urlopen(f"{URL}/history/{pid}"))
+        except (urllib.error.URLError, OSError):
+            sys.exit("ComfyUI se cerró a mitad del trabajo (¿sin memoria? mira journalctl --user -u comfyui). "
+                     "Vuelve a intentarlo con menos programas abiertos.")
+        if pid in historial:
+            estado = historial[pid]["status"]
+            if estado.get("status_str") == "error":
+                msgs = [m[1].get("exception_message", "") for m in estado.get("messages", []) if m[0] == "execution_error"]
+                sys.exit("ComfyUI falló: " + ("; ".join(msgs) or "error desconocido"))
+            archivos = []
+            for salida in historial[pid]["outputs"].values():
+                for lista in salida.values():
+                    if isinstance(lista, list):
+                        for f in lista:
+                            if isinstance(f, dict) and "filename" in f:
+                                archivos.append(COMFY_DIR / f.get("type", "output") / f.get("subfolder", "") / f["filename"])
+            aviso(f"Hecho en {time.time() - inicio:.0f} s")
+            return archivos
+        time.sleep(1)
+
+
+# ------------------------------------------------------------------ grafos
+
+def grafo_imagen(prompt, ancho, alto, semilla, calidad, refs, salida):
+    """NoctQ: de texto (o con imágenes de referencia) a imagen. Devuelve el grafo."""
+    gen_w, gen_h = ancho, alto
+    # Las imágenes pequeñas (iconos) salen mejor generadas grandes y reducidas.
+    if max(ancho, alto) < 1024:
+        f = 1024 / max(ancho, alto)
+        gen_w, gen_h = ancho * f, alto * f
+    gen_w, gen_h = max(256, round(gen_w / 16) * 16), max(256, round(gen_h / 16) * 16)
+    pasos = 25 if calidad else 8
+    g = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": MODELO, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": TEXTO, "type": "qwen_image", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": gen_w, "height": gen_h, "batch_size": 1}},
+        "6": {"class_type": "KSampler", "inputs": {"model": ["1", 0] if calidad else ["9", 0], "positive": ["4", 0],
+              "negative": ["4", 1], "latent_image": ["5", 0], "seed": semilla, "steps": pasos, "cfg": 1.0,
+              "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+        "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["3", 0]}},
+    }
+    if not calidad:
+        g["9"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": LORA_RAPIDA, "strength_model": 1.0}}
+    entradas = {"clip": ["2", 0], "prompt": prompt, "negative_prompt": "", "resolution": 1024}
+    if refs:
+        entradas["vae"] = ["3", 0]
+        for i, ref in enumerate(refs):
+            carga, union = str(20 + 2 * i), str(21 + 2 * i)
+            g[carga] = {"class_type": "LoadImage", "inputs": {"image": subir(ref)}}
+            # LoadImage da la máscara como 1 - alfa y JoinImageWithAlpha la vuelve a invertir.
+            g[union] = {"class_type": "JoinImageWithAlpha", "inputs": {"image": [carga, 0], "alpha": [carga, 1]}}
+            entradas[f"images.image_{i + 1}"] = [union, 0]
+    g["4"] = {"class_type": "TextEncodeQwenImage21", "inputs": entradas}
+    imagen = ["7", 0]
+    if (gen_w, gen_h) != (ancho, alto):
+        g["8"] = {"class_type": "ImageScale", "inputs": {"image": imagen, "upscale_method": "lanczos",
+                  "width": ancho, "height": alto, "crop": "center"}}
+        imagen = ["8", 0]
+    g["10"] = {"class_type": "SaveImage", "inputs": {"images": imagen, "filename_prefix": salida}}
+    return g
+
+
+def grafo_3d(imagen_comfy, semilla, caras, textura, detalle, salida):
+    """Pixal3D: imagen → malla con textura PBR, rehecha y reducida a `caras`. Basado en la plantilla
+    oficial «Pixal3D & TRELLIS.2: Image to Model» de ComfyUI."""
+    def ks(model, cond, pasos, cfg, sched):
+        return {"class_type": "KSampler", "inputs": {"model": model, "positive": [cond, 0], "negative": [cond, 1],
+                "latent_image": [cond, 2], "seed": semilla, "steps": pasos, "cfg": cfg, "sampler_name": "euler",
+                "scheduler": sched, "denoise": 1.0}}
+    angulo = 180 if caras >= 50000 else 35  # low-poly: caras planas
+    return {
+        "bgm": {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": "birefnet.safetensors"}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": imagen_comfy}},
+        "bg": {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["bgm", 0], "image": ["img", 0], "resolution": 1024}},
+        "crop": {"class_type": "ImageCropToMask", "inputs": {"images": ["img", 0], "masks": ["bg", 0], "width": 1024,
+                 "height": 1024, "pad_factor": 1.1, "grow_mask": 0, "background": "#000000"}},
+        "moge_m": {"class_type": "LoadMoGeModel", "inputs": {"model_name": "moge_2_vitl_normal_fp16.safetensors"}},
+        "moge": {"class_type": "MoGeInference", "inputs": {"moge_model": ["moge_m", 0], "image": ["crop", 0], "resolution_level": 9,
+                 "fov_x_degrees": 0.0, "batch_size": 4, "force_projection": True, "apply_mask": True, "refine_steps": 3}},
+        "fov": {"class_type": "MoGeGeometryToFOV", "inputs": {"moge_geometry": ["moge", 0], "axis": "horizontal", "unit": "degrees"}},
+        "dino": {"class_type": "CLIPVisionLoader", "inputs": {"clip_name": "dino_v3_L_naf_fp32.safetensors"}},
+        "cond": {"class_type": "Pixal3DConditioning", "inputs": {"clip_vision_model": ["dino", 0], "image": ["crop", 0], "camera_angle_x": ["fov", 0]}},
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": "pixal3d_int8_convrot.safetensors", "weight_dtype": "default"}},
+        "cfg_a": {"class_type": "CFGOverride", "inputs": {"model": ["unet", 0], "cfg": 1.0, "start_percent": 0.667, "end_percent": 1.0}},
+        "res_a": {"class_type": "RescaleCFG", "inputs": {"model": ["cfg_a", 0], "multiplier": 0.7}},
+        "sd3": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["res_a", 0], "shift": 5.0}},
+        "cfg_b": {"class_type": "CFGOverride", "inputs": {"model": ["unet", 0], "cfg": 1.0, "start_percent": 0.769, "end_percent": 1.0}},
+        "res_b": {"class_type": "RescaleCFG", "inputs": {"model": ["cfg_b", 0], "multiplier": 0.5}},
+        "lat": {"class_type": "EmptyTrellis2LatentStructure", "inputs": {"batch_size": 1}},
+        "ks_estructura": {"class_type": "KSampler", "inputs": {"model": ["sd3", 0], "positive": ["cond", 0], "negative": ["cond", 1],
+                          "latent_image": ["lat", 0], "seed": semilla, "steps": 12, "cfg": 7.5, "sampler_name": "euler",
+                          "scheduler": "normal", "denoise": 1.0}},
+        "vae_forma": {"class_type": "VAELoader", "inputs": {"vae_name": "trellis_2_shape_vae_bf16.safetensors"}},
+        "vae_textura": {"class_type": "VAELoader", "inputs": {"vae_name": "trellis_2_texture_vae_bf16.safetensors"}},
+        "estructura": {"class_type": "VaeDecodeStructureTrellis2", "inputs": {"samples": ["ks_estructura", 0], "vae": ["vae_forma", 0], "resolution": "32"}},
+        "forma": {"class_type": "Trellis2ShapeStage", "inputs": {"positive": ["cond", 0], "negative": ["cond", 1], "voxel": ["estructura", 0]}},
+        "ks_forma": ks(["res_b", 0], "forma", 20, 7.5, "normal"),
+        "detalle": {"class_type": "Trellis2UpsampleStage", "inputs": {"positive": ["forma", 0], "negative": ["forma", 1],
+                    "shape_latent": ["ks_forma", 0], "vae": ["vae_forma", 0], "target_resolution": detalle}},
+        "ks_detalle": ks(["res_b", 0], "detalle", 12, 7.5, "simple"),
+        "malla": {"class_type": "VaeDecodeShapeTrellis", "inputs": {"samples": ["ks_detalle", 0], "vae": ["vae_forma", 0]}},
+        "tex": {"class_type": "Trellis2TextureStage", "inputs": {"positive": ["detalle", 0], "negative": ["detalle", 1], "shape_latent": ["ks_detalle", 0]}},
+        "ks_tex": ks(["unet", 0], "tex", 12, 1.0, "normal"),
+        "colores": {"class_type": "VaeDecodeTextureTrellis", "inputs": {"samples": ["ks_tex", 0], "vae": ["vae_textura", 0], "shape_subdivides": ["malla", 1]}},
+        "remesh": {"class_type": "RemeshMesh", "inputs": {"mesh": ["malla", 0], "resolution": 512, "sign_mode": "solid",
+                   "sign_mode.fill": 20.0, "sign_mode.qef": False, "band": 1.0, "project_back": 0.0, "fix_poles": False,
+                   "smooth_iters": 20, "drop_small_components": 0.01, "precluster_max_verts": 20000000}},
+        "reducir": {"class_type": "DecimateMesh", "inputs": {"mesh": ["remesh", 0], "target_face_count": caras, "placement_mode": "midpoint"}},
+        "normales": {"class_type": "MeshSmoothNormals", "inputs": {"mesh": ["reducir", 0], "crease_angle": float(angulo)}},
+        "uv": {"class_type": "UnwrapMesh", "inputs": {"mesh": ["normales", 0], "segmenter": "pec", "resolution": textura, "padding": 1, "weld_distance": 0.0002}},
+        "hornear": {"class_type": "BakeTextureFromVoxel", "inputs": {"mesh": ["uv", 0], "voxel_colors": ["colores", 0], "texture_size": textura, "reference_mesh": ["malla", 0]}},
+        "normal_map": {"class_type": "BakeNormalMapFromMesh", "inputs": {"low_poly": ["uv", 0], "high_poly": ["remesh", 0], "resolution": textura,
+                       "cage_distance": 0.05, "ignore_backfaces": True}},
+        "ao": {"class_type": "BakeAmbientOcclusion", "inputs": {"low_poly": ["uv", 0], "high_poly": ["remesh", 0], "resolution": min(textura, 1024),
+               "samples": 64, "max_distance": 0.71, "strength": 1.0, "bias": 0.01}},
+        "texturizada": {"class_type": "ApplyTextureToMesh", "inputs": {"mesh": ["uv", 0], "base_color": ["hornear", 0], "metallic": ["hornear", 1],
+                        "roughness": ["hornear", 2], "occlusion": ["ao", 0], "normal_map": ["normal_map", 0]}},
+        "final": {"class_type": "MeshSmoothNormals", "inputs": {"mesh": ["texturizada", 0], "crease_angle": float(angulo)}},
+        "guardar": {"class_type": "SaveGLB", "inputs": {"mesh": ["final", 0], "filename_prefix": salida}},
+        # Vista previa: 4 vistas alrededor del modelo, para la galería y para revisarlo sin abrirlo.
+        "camara": {"class_type": "CreateCameraInfo", "inputs": {"mode": "orbit", "mode.yaw": 35.0, "mode.pitch": 30.0,
+                   "mode.distance": 1.6, "target_x": 0.0, "target_y": 0.0, "target_z": 0.0, "roll": 0.0, "fov": 35.0,
+                   "zoom": 1.0, "camera_type": "perspective", "mesh": ["final", 0]}},
+        "orbita": {"class_type": "CreateCameraOrbit", "inputs": {"camera_info": ["camara", 0], "count": 4, "yaw": 360.0,
+                   "pitch": 0.0, "poles": "none"}},
+        "render": {"class_type": "RenderMesh", "inputs": {"mesh": ["final", 0], "mode": "auto", "width": 512, "height": 512,
+                   "background": "#30343c", "camera_info": ["orbita", 0]}},
+        "rejilla": {"class_type": "ImageGrid", "inputs": {"images": ["render", 0], "columns": 4, "cell_width": 512,
+                    "cell_height": 512, "padding": 4}},
+        "vista": {"class_type": "SaveImage", "inputs": {"images": ["rejilla", 0], "filename_prefix": salida + "_vista"}},
+    }
+
+
+# ------------------------------------------------------------------ galería
+
+def proyecto():
+    """Carpeta principal del repo (también desde un worktree de Colmena), o None."""
+    try:
+        comun = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        raiz = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None, None
+    return Path(comun).parent, Path(raiz)
+
+
+def estilo_path():
+    principal, _ = proyecto()
+    return principal / ".colmena/assets/estilo.txt" if principal else None
+
+
+def con_estilo(prompt, usar):
+    """Añade el estilo común del proyecto: es lo que hace que todos los assets casen entre sí."""
+    ruta = estilo_path()
+    if not usar or not ruta or not ruta.is_file():
+        return prompt
+    estilo = ruta.read_text(encoding="utf-8").strip()
+    return f"{prompt}. Art style: {estilo}" if estilo else prompt
+
+
+def galeria():
+    principal, _ = proyecto()
+    if not principal:
+        return None
+    carpeta = principal / ".colmena/assets"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    return carpeta
+
+
+def apuntar(tipo, destino: Path, prompt, semilla, extra, adjuntos=None):
+    """Apunta lo generado en la galería del proyecto. `adjuntos`: {"vista": ruta, "concepto": ruta}."""
+    carpeta = galeria()
+    if not carpeta:
+        return None
+    _, raiz = proyecto()
+    ident = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    copia = f"{ident}{destino.suffix}"
+    shutil.copy(destino, carpeta / copia)
+    for clave, ruta in (adjuntos or {}).items():
+        if ruta and Path(ruta).is_file():
+            nombre = f"{ident}.{clave}{Path(ruta).suffix}"
+            shutil.copy(ruta, carpeta / nombre)
+            extra[clave] = nombre
+    try:
+        ruta = str(destino.resolve().relative_to(raiz.resolve()))
+    except ValueError:
+        ruta = str(destino.resolve())
+    entrada = {"id": ident, "tipo": tipo, "ruta": ruta, "archivo": copia, "prompt": prompt, "semilla": semilla,
+               "tarea": os.environ.get("COLMENA_TASK", ""), "fecha": int(time.time()), **extra}
+    with open(carpeta / "indice.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+    return carpeta
+
+
+# ------------------------------------------------------------------ órdenes
+
+def tamano(texto):
+    try:
+        a, b = texto.lower().split("x")
+        a, b = int(a), int(b)
+        assert 16 <= a <= 2048 and 16 <= b <= 2048
+        return a, b
+    except (ValueError, AssertionError):
+        sys.exit(f"Tamaño no válido: {texto} (usa por ejemplo 512x512, entre 16 y 2048)")
+
+
+def generar_imagen(prompt, destino: Path, ancho, alto, transparente, calidad, refs, semilla):
+    texto = f"{RGBA_INICIO}{prompt}{RGBA_FIN}" if transparente else prompt
+    asegurar_comfy()
+    aviso(f"Generando imagen {ancho}x{alto}{' transparente' if transparente else ''} ({'calidad' if calidad else 'rápida'})…")
+    preparar("imagen")
+    archivos = ejecutar(grafo_imagen(texto, ancho, alto, semilla, calidad, refs, "colmena/imagen"))
+    if not archivos:
+        sys.exit("ComfyUI no devolvió ninguna imagen")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(archivos[0], destino)
+    return destino
+
+
+def cmd_imagen(a):
+    ancho, alto = tamano(a.tam)
+    refs = [Path(r) for r in a.ref]
+    for r in refs:
+        if not r.is_file():
+            sys.exit(f"No existe la referencia {r}")
+    semilla = a.semilla if a.semilla is not None else random.randrange(2**32)
+    destino = generar_imagen(con_estilo(a.descripcion, not a.sin_estilo), Path(a.o), ancho, alto, a.transparente, a.calidad, refs, semilla)
+    apuntar("imagen", destino, a.descripcion, semilla, {"tam": f"{ancho}x{alto}", "transparente": a.transparente})
+    print(destino)
+
+
+def cmd_3d(a):
+    destino = Path(a.o)
+    if destino.suffix.lower() != ".glb":
+        sys.exit("La salida del 3D tiene que ser un .glb")
+    semilla = a.semilla if a.semilla is not None else random.randrange(2**31)
+    if a.imagen:
+        imagen = Path(a.imagen)
+        if not imagen.is_file():
+            sys.exit(f"No existe la imagen {imagen}")
+        prompt = a.descripcion or ""
+    elif a.descripcion:
+        # Primero el concepto con NoctQ. Va a la galería (no al proyecto): sirve para repetir o retocar.
+        tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"colmena-asset-{uuid.uuid4().hex[:8]}"
+        tmp.mkdir(parents=True, exist_ok=True)
+        imagen = tmp / "concepto.png"
+        generar_imagen(con_estilo(a.descripcion, not a.sin_estilo) + "." + OBJETO_3D, imagen, 1024, 1024, True, a.calidad, [], semilla)
+        prompt = a.descripcion
+    else:
+        sys.exit("Da una descripción o --imagen")
+    asegurar_comfy()
+    aviso(f"Convirtiendo a 3D con Pixal3D (~{a.caras} caras, textura {a.textura}px)… tarda unos minutos")
+    preparar("3d")
+    archivos = ejecutar(grafo_3d(subir(imagen), semilla, a.caras, a.textura, a.detalle, "colmena/3d"))
+    glb = [f for f in archivos if f.suffix.lower() == ".glb"]
+    vista = next((f for f in archivos if f.suffix.lower() == ".png"), None)
+    if not glb:
+        sys.exit(f"ComfyUI no devolvió ningún .glb ({archivos})")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(glb[0], destino)
+    carpeta = apuntar("3d", destino, prompt, semilla, {"caras": a.caras}, {"vista": vista, "concepto": imagen})
+    if vista:
+        aviso(f"Vista previa (4 lados): {vista}")
+    if not a.imagen:
+        shutil.rmtree(imagen.parent, ignore_errors=True)
+    print(destino)
+
+
+def cmd_estilo(a):
+    ruta = estilo_path()
+    if not ruta:
+        sys.exit("No estás dentro de un proyecto (repositorio git)")
+    if a.texto is None:
+        print(ruta.read_text(encoding="utf-8").strip() if ruta.is_file() else "(sin estilo de proyecto)")
+        return
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(a.texto.strip() + "\n", encoding="utf-8")
+    print(f"Estilo del proyecto guardado en {ruta}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="colmena-asset", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="orden", required=True)
+
+    i = sub.add_parser("imagen", help="icono, sprite, textura, fondo, UI… (PNG)")
+    i.add_argument("descripcion", help="qué dibujar, en inglés da mejores resultados; incluye el estilo")
+    i.add_argument("-o", required=True, help="ruta del PNG a crear (dentro del proyecto)")
+    i.add_argument("--tam", default="1024x1024", help="ANCHOxALTO final (por defecto 1024x1024)")
+    i.add_argument("--transparente", action="store_true", help="fondo transparente (iconos, sprites, UI)")
+    i.add_argument("--ref", action="append", default=[],
+                   help="partir de esta imagen: variantes del MISMO objeto (nivel 2, otro color, dañado…). "
+                        "Para que casen objetos distintos no uses --ref: ya se aplica el estilo del proyecto")
+    i.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
+    i.add_argument("--calidad", action="store_true", help="25 pasos en vez de 8: más lento (~40 s), sigue mejor el estilo")
+    i.add_argument("--semilla", type=int)
+    i.set_defaults(fn=cmd_imagen)
+
+    d = sub.add_parser("3d", help="modelo 3D low-poly con texturas (GLB) desde una descripción o una imagen")
+    d.add_argument("descripcion", nargs="?", help="qué modelar (se dibuja primero con NoctQ)")
+    d.add_argument("-o", required=True, help="ruta del .glb a crear")
+    d.add_argument("--imagen", help="usar esta imagen (un objeto entero, centrado) en vez de dibujarla")
+    d.add_argument("--caras", type=int, default=6000, help="caras del modelo final (por defecto 6000, low-poly)")
+    d.add_argument("--textura", type=int, default=1024, choices=[512, 1024, 2048], help="lado de la textura")
+    d.add_argument("--detalle", type=int, default=1024, choices=[1024, 1536], help="resolución interna (1536: más fino, más VRAM)")
+    d.add_argument("--calidad", action="store_true", help="dibujar el concepto con 25 pasos")
+    d.add_argument("--semilla", type=int)
+    d.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
+    d.set_defaults(fn=cmd_3d)
+
+    e = sub.add_parser("estilo", help="ver o fijar el estilo común de los assets del proyecto")
+    e.add_argument("texto", nargs="?", help="p. ej. 'stylized low-poly, warm hand-painted colors, soft lighting' (sin texto: lo muestra)")
+    e.set_defaults(fn=cmd_estilo)
+
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

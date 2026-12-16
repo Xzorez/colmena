@@ -1,4 +1,5 @@
 mod agents;
+mod assets;
 mod engine;
 mod git;
 mod model;
@@ -177,6 +178,31 @@ fn pty_snapshot(engine: Eng, id: String) -> String {
 }
 
 #[tauri::command]
+fn assets_list(engine: Eng) -> Result<Vec<serde_json::Value>, String> {
+    engine.assets_list().map_err(err)
+}
+
+#[tauri::command]
+async fn asset_data(engine: Eng<'_>, name: String) -> Result<String, String> {
+    engine.asset_data(&name).map_err(err)
+}
+
+#[tauri::command]
+fn asset_generate(engine: Eng, kind: String, prompt: String, path: String, opts: Vec<String>) -> Result<(), String> {
+    engine.asset_generate(&kind, &prompt, &path, opts).map_err(err)
+}
+
+#[tauri::command]
+fn asset_style(engine: Eng) -> Result<String, String> {
+    engine.asset_style().map_err(err)
+}
+
+#[tauri::command]
+fn set_asset_style(engine: Eng, text: String) -> Result<(), String> {
+    engine.set_asset_style(&text).map_err(err)
+}
+
+#[tauri::command]
 fn play(engine: Eng) -> Result<(), String> {
     engine.play().map_err(err)
 }
@@ -245,6 +271,7 @@ fn extend_path() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     extend_path();
+    assets::install_tool();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -292,6 +319,11 @@ pub fn run() {
             chat_start,
             play,
             stop_play,
+            assets_list,
+            asset_data,
+            asset_generate,
+            asset_style,
+            set_asset_style,
             read_memory,
             write_memory
         ])

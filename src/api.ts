@@ -106,6 +106,21 @@ export interface Snapshot {
   chat_busy: boolean;
   play_cmd: string | null;
   playing: boolean;
+  assets_running: number;
+}
+
+export interface Asset {
+  id: string;
+  tipo: "imagen" | "3d";
+  ruta: string;
+  archivo: string;
+  prompt: string;
+  tarea: string;
+  fecha: number;
+  vista?: string;
+  concepto?: string;
+  tam?: string;
+  caras?: number;
 }
 
 export const api = {
@@ -139,6 +154,11 @@ export const api = {
   readReport: (path: string) => invoke<string>("read_report", { path }),
   ollamaModels: () => invoke<string[]>("ollama_models"),
   play: () => invoke("play"),
+  assetsList: () => invoke<Asset[]>("assets_list"),
+  assetStyle: () => invoke<string>("asset_style"),
+  setAssetStyle: (text: string) => invoke("set_asset_style", { text }),
+  assetData: (name: string) => invoke<string>("asset_data", { name }),
+  assetGenerate: (a: { kind: string; prompt: string; path: string; opts: string[] }) => invoke("asset_generate", a),
   stopPlay: () => invoke("stop_play"),
   chatStart: (fresh: boolean) => invoke("chat_start", { fresh }),
   readMemory: () => invoke<string>("read_memory"),

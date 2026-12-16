@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { api, onSnapshot, AGENTS, CHAT, STATUS_LABEL, DIFFICULTY_LABEL, useAgentOptions, Snapshot, Task, Settings, Status, tokens, money, duration, totalTokens } from "./api";
 import { StatsModal, NightModal, ReportModal, ReviewModal } from "./Panels";
+import { AssetsModal } from "./Assets";
 import { Terminal } from "./Terminal";
 import { Dropdown } from "./Dropdown";
 import "./App.css";
@@ -30,7 +31,7 @@ export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [modal, setModal] = useState<null | "settings" | "memory" | "stats" | "night">(null);
+  const [modal, setModal] = useState<null | "settings" | "memory" | "stats" | "night" | "assets">(null);
   const [review, setReview] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("colmena.chat") !== "0");
@@ -172,6 +173,9 @@ export default function App() {
         <button className={chatOpen ? "ghost on" : "ghost"} onClick={toggleChat} title="Mostrar u ocultar el chat con el orquestador">
           Orquestador
         </button>
+        <button className="ghost" onClick={() => setModal("assets")}>
+          Assets{snap.assets_running > 0 && " …"}
+        </button>
         <button className="ghost" onClick={() => setModal("night")}>
           Noche
         </button>
@@ -261,6 +265,7 @@ export default function App() {
       {chatOpen && <ChatPanel snap={snap} run={run} onHide={toggleChat} />}
 
       {modal === "settings" && <SettingsModal settings={snap.board.settings} onClose={() => setModal(null)} run={run} />}
+      {modal === "assets" && <AssetsModal snap={snap} run={run} onClose={() => setModal(null)} />}
       {modal === "memory" && <MemoryModal onClose={() => setModal(null)} run={run} />}
       {modal === "stats" && <StatsModal snap={snap} onClose={() => setModal(null)} />}
       {modal === "night" && <NightModal snap={snap} run={run} onClose={() => setModal(null)} onReport={(p) => (setModal(null), setReport(p))} />}

@@ -42,3 +42,11 @@ Colmena apunta lo que pasa en el equipo en `.colmena/run/orquestador.novedades`;
 del chat lo añade a tu siguiente mensaje y lo vacía. Lo importante (objetivo terminado, tarea fallida, error del
 planificador o de la instalación) además hace que Colmena le escriba «Colmena: hay novedades importantes…»
 cuando está libre, ya respondió algo desde que arrancó y llevas 30 s sin escribir. Desactivable en Ajustes.
+
+## Assets con IA local (0.11.0)
+
+`herramientas/colmena-asset` (Colmena lo instala en ~/.local/bin al arrancar): `imagen` (NoctQ/Qwen-Image 2.1 en
+ComfyUI, PNG con transparencia), `3d` (concepto con NoctQ → Pixal3D → remesh, decimate a N caras, PBR → GLB, más una
+vista previa de 4 lados) y `estilo` (texto común en `.colmena/assets/estilo.txt` que se añade a todo). Cada resultado
+se apunta en `.colmena/assets/indice.jsonl` del proyecto principal (también desde worktrees) y se ve en «Assets».
+NoctQ y Pixal3D no caben juntos en 30 GB de RAM: la herramienta libera ComfyUI al cambiar de uno a otro.

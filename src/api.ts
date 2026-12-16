@@ -158,7 +158,6 @@ export const api = {
   ollamaModels: () => invoke<string[]>("ollama_models"),
   play: () => invoke("play"),
   assetsList: () => invoke<Asset[]>("assets_list"),
-  openPizarra: () => invoke("open_pizarra"),
   pizarraRead: () => invoke<string>("pizarra_read"),
   pizarraWrite: (json: string) => invoke("pizarra_write", { json }),
   pizarraImage: (data: string) => invoke<string>("pizarra_image", { data }),

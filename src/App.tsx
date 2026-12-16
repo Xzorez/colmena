@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense } from "react";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import { api, onSnapshot, AGENTS, CHAT, STATUS_LABEL, DIFFICULTY_LABEL, useAgentOptions, Snapshot, Task, Settings, Status, tokens, money, duration, totalTokens } from "./api";
 import { StatsModal, NightModal, ReportModal, ReviewModal } from "./Panels";
@@ -6,6 +7,8 @@ import { AssetsModal } from "./Assets";
 import { Terminal } from "./Terminal";
 import { Dropdown } from "./Dropdown";
 import "./App.css";
+
+const Pizarra = lazy(() => import("./Pizarra"));
 
 const COLUMNS: { title: string; statuses: Status[] }[] = [
   { title: "Pendientes", statuses: ["pending"] },
@@ -35,6 +38,14 @@ export default function App() {
   const [review, setReview] = useState<string | null>(null);
   const [report, setReport] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("colmena.chat") !== "0");
+  const [view, setViewState] = useState<"agentes" | "pizarra">(() => (localStorage.getItem("colmena.vista") === "pizarra" ? "pizarra" : "agentes"));
+  // The whiteboard stays mounted once opened, so switching back and forth keeps its place.
+  const [pizarraSeen, setPizarraSeen] = useState(view === "pizarra");
+  const setView = (v: "agentes" | "pizarra") => {
+    setViewState(v);
+    if (v === "pizarra") setPizarraSeen(true);
+    localStorage.setItem("colmena.vista", v);
+  };
   const toggleChat = () =>
     setChatOpen((v) => {
       localStorage.setItem("colmena.chat", v ? "0" : "1");
@@ -117,7 +128,7 @@ export default function App() {
   };
 
   return (
-    <div className={chatOpen ? "app with-chat" : "app"}>
+    <div className={(chatOpen ? "app with-chat" : "app") + (view === "pizarra" ? " view-pizarra" : "")}>
       <header className="island">
         <div className="brand">
           <Hex /> Colmena
@@ -126,6 +137,14 @@ export default function App() {
           {snap.project.split("/").pop()}
           <span className="branch">⎇ {snap.branch}</span>
         </button>
+        <div className="tabs">
+          <button className={view === "agentes" ? "on" : ""} onClick={() => setView("agentes")}>
+            Agentes
+          </button>
+          <button className={view === "pizarra" ? "on" : ""} onClick={() => setView("pizarra")}>
+            Pizarra
+          </button>
+        </div>
         <span className="sep" />
         <div className="stats">
           <span>
@@ -172,9 +191,6 @@ export default function App() {
         )}
         <button className={chatOpen ? "ghost on" : "ghost"} onClick={toggleChat} title="Mostrar u ocultar el chat con el orquestador">
           Orquestador
-        </button>
-        <button className="ghost" onClick={() => api.openPizarra()} title="Pizarra de ideas en su propia ventana">
-          Pizarra
         </button>
         <button className="ghost" onClick={() => setModal("assets")}>
           Galería{snap.assets_running > 0 && " …"}
@@ -264,6 +280,14 @@ export default function App() {
           ))}
         </div>
       </main>
+
+      {pizarraSeen && (
+        <section className="pz-host island">
+          <Suspense fallback={null}>
+            <Pizarra active={view === "pizarra"} />
+          </Suspense>
+        </section>
+      )}
 
       {chatOpen && <ChatPanel snap={snap} run={run} onHide={toggleChat} />}
 

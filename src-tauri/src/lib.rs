@@ -207,22 +207,6 @@ fn capture(engine: Eng, note: String) -> Result<(), String> {
     engine.capture(&note).map_err(err)
 }
 
-/// Opens the whiteboard in its own window (or brings it to the front).
-#[tauri::command]
-fn open_pizarra(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("pizarra") {
-        let _ = w.unminimize();
-        return w.set_focus().map_err(|e| e.to_string());
-    }
-    tauri::WebviewWindowBuilder::new(&app, "pizarra", tauri::WebviewUrl::App("index.html#pizarra".into()))
-        .title("Pizarra · Colmena")
-        .inner_size(1400.0, 900.0)
-        .min_inner_size(700.0, 450.0)
-        .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 fn pizarra_read(engine: Eng) -> Result<String, String> {
     engine.pizarra_read().map_err(err)
@@ -365,7 +349,6 @@ pub fn run() {
             asset_generate,
             asset_style,
             capture,
-            open_pizarra,
             pizarra_read,
             pizarra_write,
             pizarra_image,

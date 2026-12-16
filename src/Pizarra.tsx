@@ -5,7 +5,6 @@ import {
   Board, COLORS, Data, emptyBoard, Item, Kind, KIND_LABEL, LINE_COLORS, Link, newItem, parseData, ROOT, searchText,
   subBoards, uid,
 } from "./pizarra/model";
-import "./App.css";
 import "./Pizarra.css";
 
 const Visor3D = lazy(() => import("./Visor3D"));
@@ -62,7 +61,7 @@ function imageSize(url: string): Promise<{ w: number; h: number }> {
   });
 }
 
-export default function Pizarra() {
+export default function Pizarra({ active }: { active: boolean }) {
   const [data, setDataState] = useState<Data | null>(null);
   const dataRef = useRef<Data | null>(null);
   const [project, setProject] = useState<string | null>(null);
@@ -148,7 +147,6 @@ export default function Pizarra() {
       future.current = [];
       setPath([ROOT]);
       setSelected([]);
-      document.title = `Pizarra · ${s.project.split("/").pop()}`;
     } catch (e) {
       setError(String(e));
     }
@@ -214,7 +212,7 @@ export default function Pizarra() {
   const measure = useCallback(() => {
     const st = stage.current;
     const d = dataRef.current;
-    if (!st || !world.current || !d) return;
+    if (!active || !st || !world.current || !d) return;
     const v = d.boards[current]?.view ?? { x: 0, y: 0, z: 1 };
     const s = st.getBoundingClientRect();
     const next: Record<string, Rect> = {};
@@ -236,7 +234,7 @@ export default function Pizarra() {
         });
       return same ? old : next;
     });
-  }, [current]);
+  }, [current, active]);
 
   useLayoutEffect(measure);
   useEffect(() => {
@@ -703,6 +701,8 @@ export default function Pizarra() {
   // ------------------------------------------------------------ keyboard, paste and drop
 
   useEffect(() => {
+    // Hidden behind the agents tab: the keys and the clipboard belong to the rest of Colmena.
+    if (!active) return;
     const down = (e: KeyboardEvent) => {
       if (e.key === " " && !isTyping(e.target)) {
         space.current = true;
@@ -960,8 +960,8 @@ export default function Pizarra() {
           <button className="mini ghost" onClick={fit} title="Ver todo">
             {Math.round(view.z * 100)} %
           </button>
-          <button className={"mini " + (sidebar ? "" : "ghost")} onClick={() => setSidebar(!sidebar)}>
-            Galería
+          <button className={"mini " + (sidebar ? "" : "ghost")} onClick={() => setSidebar(!sidebar)} title="Mostrar u ocultar tus assets y capturas">
+            Panel
           </button>
         </div>
       </header>

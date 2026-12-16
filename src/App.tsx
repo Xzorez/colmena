@@ -712,6 +712,11 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
           <input placeholder="proveedor/modelo (vacío: el gratuito de OpenCode)" value={s.opencode_model} onChange={(e) => set("opencode_model", e.target.value)} />
         </label>
         <label>
+          Modelo de Codex
+          <input placeholder="vacío: el de ~/.codex/config.toml" value={s.codex_model} onChange={(e) => set("codex_model", e.target.value)} />
+          <small>Usa tu cuenta de ChatGPT. Si se queda sin uso, Colmena pasa sus tareas a Claude durante unas horas.</small>
+        </label>
+        <label>
           Modelo de Kilo
           <input placeholder="vacío: kilo/kilo-auto/free (gratis)" value={s.kilo_model} onChange={(e) => set("kilo_model", e.target.value)} />
           <small>Necesita la cuenta gratuita de Kilo (kilo account login). Los modelos que acaban en :free no gastan créditos.</small>

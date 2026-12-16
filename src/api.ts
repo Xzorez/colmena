@@ -62,6 +62,7 @@ export interface Settings {
   check_cmd: string;
   permission_mode: string;
   opencode_model: string;
+  codex_model: string;
   kilo_model: string;
   ollama_model: string;
   max_attempts: number;
@@ -200,6 +201,7 @@ export const AGENTS: Record<string, string> = {
   claude: "Claude Code",
   opencode: "OpenCode",
   kilo: "Kilo",
+  codex: "Codex",
   local: "Local",
 };
 

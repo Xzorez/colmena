@@ -108,6 +108,9 @@ pub struct Settings {
     /// Kilo model (provider/model). Empty: Kilo's default.
     #[serde(default)]
     pub kilo_model: String,
+    /// Codex model. Empty: the one in ~/.codex/config.toml.
+    #[serde(default)]
+    pub codex_model: String,
     /// Ollama model for the "local" agent.
     #[serde(default = "default_ollama_model")]
     pub ollama_model: String,
@@ -195,6 +198,7 @@ impl Default for Settings {
             check_cmd: String::new(),
             permission_mode: "auto".into(),
             opencode_model: String::new(),
+            codex_model: String::new(),
             kilo_model: String::new(),
             ollama_model: default_ollama_model(),
             max_attempts: 3,

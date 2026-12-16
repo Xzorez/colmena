@@ -1011,6 +1011,14 @@ Reglas:\n\
         }
         if finished {
             drop(i);
+            // Some agents (Codex) exit when their account runs out instead of hanging.
+            let log = run_dir(&project).join(format!("{id}.log"));
+            if task.agent != FALLBACK_AGENT {
+                if let Some(why) = crate::agents::quota_error(&task.agent, now().saturating_sub(1800), &log) {
+                    self.agent_out_of_quota(&task.agent, &why);
+                    return;
+                }
+            }
             self.fail(id, "el agente terminó sin hacer cambios");
             return;
         }
@@ -1492,6 +1500,7 @@ Reglas:\n\
         let name = match agent {
             "opencode" => "OpenCode",
             "kilo" => "Kilo",
+            "codex" => "Codex",
             "local" => "El modelo local",
             other => other,
         };

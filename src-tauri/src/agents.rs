@@ -32,6 +32,23 @@ fn ollama_config(model: &str) -> String {
 /// The command for an OpenCode-family agent, without the message.
 /// None for Claude Code, which Colmena drives differently.
 pub fn run_cmd(agent: &str, s: &Settings, resume: bool) -> Option<RunCmd> {
+    if agent == "codex" {
+        // `codex exec` runs one task and exits. Without sandbox or questions, like the other headless
+        // agents: nobody can answer them, and the sandbox would block commits (the worktree's git data
+        // lives in the main repository) and the local tools (ComfyUI, gamescope). Each task has its own
+        // worktree and Colmena never pushes.
+        let mut args = vec![
+            "exec".to_string(),
+            "--dangerously-bypass-approvals-and-sandbox".into(),
+            "--color".into(),
+            "never".into(),
+        ];
+        if !s.codex_model.trim().is_empty() {
+            args.push("--model".into());
+            args.push(s.codex_model.trim().into());
+        }
+        return Some(RunCmd { prog: "codex", args, env: vec![] });
+    }
     let (prog, model, env) = match agent {
         "opencode" => ("opencode", s.opencode_model.clone(), vec![]),
         // Kilo's own default is a paid model; its free router needs no credits.
@@ -146,6 +163,12 @@ pub fn status() -> Vec<AgentInfo> {
             hint: "Instala Kilo: omarchy-install-ai-cli kilo".into(),
         },
         AgentInfo {
+            id: "codex",
+            name: "Codex · ChatGPT",
+            ready: installed("codex"),
+            hint: "Instala Codex: omarchy-install-ai-cli codex".into(),
+        },
+        AgentInfo {
             id: "local",
             name: "Local · Ollama",
             // Colmena starts Ollama itself when a local task begins.
@@ -160,8 +183,9 @@ pub fn status() -> Vec<AgentInfo> {
 }
 
 /// Phrases agents' providers use when the account cannot go on (quota, credits, rate limits).
-const OUT_OF_QUOTA: [&str; 9] = [
+const OUT_OF_QUOTA: [&str; 10] = [
     "free usage limit",
+    "hit your usage limit",
     "usage limit reached",
     "rate limit",
     "rate_limit",

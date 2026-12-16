@@ -1,0 +1,2135 @@
+//! The heart of Colmena: the board, the scheduler, agent terminals and landing.
+
+use crate::git::{self, git};
+use crate::model::*;
+use anyhow::{anyhow, bail, Context, Result};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+
+const SCROLL_CAP: usize = 400_000;
+const IDLE_SECS: u64 = 45;
+const STALL_SECS: u64 = 90;
+/// Terminal id of the always-open orchestrator chat. Not a task.
+pub const CHAT: &str = "orquestador";
+
+struct Live {
+    epoch: u64,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+    last_output: Instant,
+    idle_flagged: bool,
+    stall_checked: bool,
+    events_offset: u64,
+}
+
+#[derive(Default)]
+struct Inner {
+    project: Option<PathBuf>,
+    board: Board,
+    needs: Vec<Need>,
+    planning: bool,
+    landing: Option<String>,
+    live: HashMap<String, Live>,
+    scroll: HashMap<String, String>,
+    log: Vec<LogLine>,
+    epoch: u64,
+    last_tick: Option<Instant>,
+    ticks: u64,
+    /// Tasks whose usage should be read again.
+    usage_queue: Vec<String>,
+    /// The orchestrator chat is answering a message: main may be half edited.
+    chat_busy: bool,
+    /// When the chat process started and whether it resumed an old session.
+    chat_started: Option<(Instant, bool)>,
+}
+
+impl Inner {
+    fn task(&self, id: &str) -> Option<&Task> {
+        self.board.tasks.iter().find(|t| t.id == id)
+    }
+    fn task_mut(&mut self, id: &str) -> Option<&mut Task> {
+        self.board.tasks.iter_mut().find(|t| t.id == id)
+    }
+    fn title(&self, id: &str) -> String {
+        self.task(id).map(|t| t.title.clone()).unwrap_or_else(|| id.into())
+    }
+    fn set_status(&mut self, id: &str, status: Status, note: &str) {
+        if let Some(t) = self.task_mut(id) {
+            t.status = status;
+            t.note = note.into();
+        }
+    }
+    /// Adds a need unless one of the same kind is already open for that task.
+    fn need(&mut self, task_id: Option<&str>, kind: &str, message: String) -> bool {
+        if self
+            .needs
+            .iter()
+            .any(|n| n.kind == kind && n.task_id.as_deref() == task_id)
+        {
+            return false;
+        }
+        self.needs.push(Need {
+            id: uuid::Uuid::new_v4().to_string(),
+            task_id: task_id.map(String::from),
+            kind: kind.into(),
+            message,
+            at: now(),
+        });
+        true
+    }
+    fn clear_needs(&mut self, task_id: &str) {
+        self.needs.retain(|n| n.task_id.as_deref() != Some(task_id));
+    }
+    fn total_cost(&self) -> f64 {
+        self.board.tasks.iter().map(|t| t.usage.cost).sum()
+    }
+    fn log(&mut self, text: impl Into<String>) {
+        self.log.push(LogLine { at: now(), text: text.into() });
+        let excess = self.log.len().saturating_sub(300);
+        self.log.drain(..excess);
+    }
+    fn dir(&self) -> Result<PathBuf> {
+        self.project.clone().ok_or_else(|| anyhow!("No hay ningún proyecto abierto"))
+    }
+    fn save(&self) {
+        if let Some(p) = &self.project {
+            if let Ok(json) = serde_json::to_string_pretty(&self.board) {
+                let _ = fs::write(p.join(".colmena/board.json"), json);
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct PtyMsg<'a> {
+    id: &'a str,
+    data: &'a str,
+}
+
+pub struct Engine {
+    app: AppHandle,
+    inner: Mutex<Inner>,
+}
+
+fn worktree(project: &Path, id: &str) -> PathBuf {
+    project.join(".colmena/worktrees").join(id)
+}
+fn run_dir(project: &Path) -> PathBuf {
+    project.join(".colmena/run")
+}
+fn memory_path(project: &Path) -> PathBuf {
+    project.join(".colmena/memory.md")
+}
+
+fn norm(p: &str) -> &str {
+    p.trim().trim_start_matches("./").trim_end_matches('/')
+}
+fn overlaps(a: &[String], b: &[String]) -> bool {
+    a.iter().any(|x| {
+        let x = norm(x);
+        b.iter().any(|y| {
+            let y = norm(y);
+            !x.is_empty()
+                && !y.is_empty()
+                && (x == y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/")))
+        })
+    })
+}
+
+fn tail(s: &str, n: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    chars[chars.len().saturating_sub(n)..].iter().collect()
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                for d in it.by_ref() {
+                    if ('@'..='~').contains(&d) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+impl Engine {
+    pub fn new(app: AppHandle) -> Arc<Engine> {
+        let engine = Arc::new(Engine { app, inner: Mutex::new(Inner::default()) });
+        let e = engine.clone();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(800));
+            e.monitor();
+        });
+        engine
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        let i = self.lock();
+        Snapshot {
+            project: i.project.as_ref().map(|p| p.display().to_string()),
+            branch: i.project.as_deref().and_then(git::current_branch),
+            board: i.board.clone(),
+            needs: i.needs.clone(),
+            planning: i.planning,
+            landing: i.landing.clone(),
+            live: i.live.keys().cloned().collect(),
+            log: i.log.clone(),
+            chat_busy: i.chat_busy,
+        }
+    }
+
+    fn emit(&self) {
+        let _ = self.app.emit("snapshot", self.snapshot());
+    }
+
+    // ---------------------------------------------------------------- project
+
+    pub fn open_project(self: &Arc<Self>, path: &str) -> Result<Snapshot> {
+        let dir = PathBuf::from(path);
+        let top = git(&dir, &["rev-parse", "--show-toplevel"])
+            .map_err(|_| anyhow!("Esa carpeta no es un repositorio git"))?;
+        let top = PathBuf::from(top);
+        git(&top, &["rev-parse", "HEAD"])
+            .map_err(|_| anyhow!("El repositorio no tiene ningún commit todavía"))?;
+
+        fs::create_dir_all(top.join(".colmena/worktrees"))?;
+        fs::create_dir_all(run_dir(&top))?;
+        let exclude = PathBuf::from(git(&top, &["rev-parse", "--git-path", "info/exclude"])?);
+        let exclude = if exclude.is_absolute() { exclude } else { top.join(exclude) };
+        // The shared dependency folders are symlinks in the worktrees: a "node_modules/"
+        // rule would not match a symlink, so they get their own rules.
+        let mut current = fs::read_to_string(&exclude).unwrap_or_default();
+        let mut add = vec![".colmena/".to_string()];
+        add.extend(SHARED_DIRS.iter().map(|d| format!("/{d}")));
+        let missing: Vec<&String> = add.iter().filter(|r| !current.lines().any(|l| l.trim() == r.as_str())).collect();
+        if !missing.is_empty() {
+            if let Some(parent) = exclude.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if !current.is_empty() && !current.ends_with('\n') {
+                current.push('\n');
+            }
+            for r in missing {
+                current.push_str(r);
+                current.push('\n');
+            }
+            fs::write(&exclude, current)?;
+        }
+        let mem = memory_path(&top);
+        if !mem.exists() {
+            fs::write(
+                &mem,
+                "# Memoria compartida\n\nConvenciones, decisiones y trampas que todos los agentes deben conocer.\n\n",
+            )?;
+        }
+
+        let board_file = top.join(".colmena/board.json");
+        let mut board: Board = match fs::read_to_string(&board_file) {
+            Ok(s) => serde_json::from_str(&s)
+                .with_context(|| format!("{} está dañado; no lo sobrescribo", board_file.display()))?,
+            Err(_) => Board::default(),
+        };
+        for t in &mut board.tasks {
+            match t.status {
+                Status::Running | Status::Waiting => {
+                    t.status = Status::Pending;
+                    t.note = "Se reanudará donde lo dejó".into();
+                }
+                // Reviews by the user are gone: deliveries that were waiting for one go to landing.
+                Status::Landing | Status::Review => {
+                    t.status = Status::Delivered;
+                    t.review_reason.clear();
+                    t.note = "En cola para integrar".into();
+                }
+                _ => {}
+            }
+        }
+
+        {
+            let mut i = self.lock();
+            for (_, live) in i.live.iter_mut() {
+                let _ = live.killer.kill();
+            }
+            let epoch = i.epoch;
+            *i = Inner { epoch, ..Inner::default() };
+            i.project = Some(top.clone());
+            i.board = board;
+            i.log(format!("Proyecto abierto: {}", top.display()));
+            i.save();
+        }
+        if let Some(cfg) = last_project_file(&self.app) {
+            let _ = fs::write(cfg, top.display().to_string());
+        }
+        if let Err(err) = self.chat_start(false) {
+            self.lock().log(format!("Orquestador: no se pudo abrir el chat: {err:#}"));
+        }
+        self.emit();
+        Ok(self.snapshot())
+    }
+
+    // ------------------------------------------------------------------ tasks
+
+    pub fn add_task(
+        &self,
+        title: String,
+        prompt: String,
+        files: Vec<String>,
+        deps: Vec<String>,
+        agent: Option<String>,
+    ) -> Result<String> {
+        let mut i = self.lock();
+        i.dir()?;
+        i.board.next_id += 1;
+        let id = format!("t{}", i.board.next_id);
+        let agent = agent.unwrap_or_else(|| i.board.settings.default_agent.clone());
+        let in_night = i.board.night.is_some();
+        i.board.tasks.push(Task {
+            id: id.clone(),
+            title: title.clone(),
+            prompt,
+            files,
+            deps,
+            agent,
+            status: Status::Pending,
+            attempts: 0,
+            base: None,
+            note: String::new(),
+            created_at: now(),
+            delivered_at: 0,
+            usage: Default::default(),
+            active_ms: 0,
+            review_reason: String::new(),
+            night: in_night,
+            difficulty: String::new(),
+            handoff: false,
+            final_review: false,
+        });
+        if let Some(n) = i.board.night.as_mut() {
+            n.tasks.push(id.clone());
+        }
+        i.log(format!("Tarea nueva: {title}"));
+        i.save();
+        drop(i);
+        self.emit();
+        Ok(id)
+    }
+
+    pub fn update_settings(&self, settings: Settings) {
+        let mut i = self.lock();
+        i.board.settings = settings;
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    pub fn dismiss_need(&self, id: &str) {
+        self.lock().needs.retain(|n| n.id != id);
+        self.emit();
+    }
+
+    pub fn cancel_task(&self, id: &str) {
+        let mut i = self.lock();
+        if let Some(live) = i.live.remove(id) {
+            let mut k = live.killer;
+            let _ = k.kill();
+        }
+        i.set_status(id, Status::Cancelled, "Cancelada por ti");
+        i.usage_queue.push(id.to_string());
+        i.clear_needs(id);
+        let t = i.title(id);
+        i.log(format!("Cancelada: {t}"));
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    /// Changes the agent of a task that is not working right now.
+    pub fn set_task_agent(&self, id: &str, agent: String) -> Result<()> {
+        let mut i = self.lock();
+        let t = i.task_mut(id).ok_or_else(|| anyhow!("tarea desconocida"))?;
+        if !matches!(t.status, Status::Pending | Status::Failed | Status::Cancelled) {
+            bail!("Solo se puede cambiar el agente de una tarea pendiente, fallida o cancelada");
+        }
+        if t.agent == agent {
+            return Ok(());
+        }
+        let old = std::mem::replace(&mut t.agent, agent.clone());
+        // Another agent already worked on it: the new one starts its own conversation.
+        if t.base.is_some() {
+            t.handoff = true;
+        }
+        let title = t.title.clone();
+        i.log(format!("{title}: agente {old} → {agent}"));
+        i.save();
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    pub fn retry_task(&self, id: &str) {
+        let mut i = self.lock();
+        if let Some(t) = i.task_mut(id) {
+            if matches!(t.status, Status::Failed | Status::Cancelled) {
+                t.status = Status::Pending;
+                t.attempts = 0;
+                t.note.clear();
+            }
+        }
+        i.clear_needs(id);
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    pub fn remove_task(&self, id: &str) {
+        self.cancel_task(id);
+        let mut i = self.lock();
+        let project = i.project.clone();
+        let branch = i.task(id).map(|t| t.branch());
+        i.board.tasks.retain(|t| t.id != id);
+        for t in &mut i.board.tasks {
+            t.deps.retain(|d| d != id);
+        }
+        i.scroll.remove(id);
+        i.save();
+        drop(i);
+        if let (Some(p), Some(b)) = (project, branch) {
+            let wt = worktree(&p, id);
+            let _ = git(&p, &["worktree", "remove", "--force", &wt.display().to_string()]);
+            let _ = git(&p, &["branch", "-D", &b]);
+        }
+        self.emit();
+    }
+
+    /// Delivers whatever the agent has, without waiting for it to commit.
+    pub fn force_deliver(self: &Arc<Self>, id: &str) {
+        let e = self.clone();
+        let id = id.to_string();
+        thread::spawn(move || {
+            if let Err(err) = e.deliver(&id) {
+                e.fail(&id, &format!("No se pudo entregar: {err:#}"));
+            }
+        });
+    }
+
+    pub fn read_memory(&self) -> Result<String> {
+        let p = self.lock().dir()?;
+        Ok(fs::read_to_string(memory_path(&p)).unwrap_or_default())
+    }
+    pub fn write_memory(&self, text: &str) -> Result<()> {
+        let p = self.lock().dir()?;
+        fs::write(memory_path(&p), text)?;
+        Ok(())
+    }
+
+    fn fail(&self, id: &str, why: &str) {
+        let mut i = self.lock();
+        if let Some(live) = i.live.remove(id) {
+            let mut k = live.killer;
+            let _ = k.kill();
+        }
+        i.set_status(id, Status::Failed, why);
+        i.usage_queue.push(id.to_string());
+        let t = i.title(id);
+        i.need(Some(id), "failed", format!("«{t}» ha fallado: {why}"));
+        i.log(format!("Fallida: {t}: {why}"));
+        if i.landing.as_deref() == Some(id) {
+            i.landing = None;
+        }
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    // --------------------------------------------------------------- planning
+
+    pub fn plan(self: &Arc<Self>, objective: String, agent: Option<String>) -> Result<()> {
+        let (project, agent, model, max) = {
+            let mut i = self.lock();
+            let p = i.dir()?;
+            if i.planning {
+                bail!("El orquestador ya está planificando");
+            }
+            i.planning = true;
+            i.log(format!("Orquestador: planificando «{objective}»"));
+            let agent = agent.unwrap_or_else(|| i.board.settings.default_agent.clone());
+            (p, agent, i.board.settings.clone(), i.board.settings.max_agents.max(2) * 2)
+        };
+        self.emit();
+        let e = self.clone();
+        thread::spawn(move || {
+            let result = run_planner(&project, &objective, &agent, &model, max);
+            match result {
+                Ok(tasks) => {
+                    // Agents that can run now: a task routed to one that cannot goes to the planner's.
+                    let ready: Vec<&str> = if model.auto_assign {
+                        crate::agents::status().into_iter().filter(|a| a.ready).map(|a| a.id).collect()
+                    } else {
+                        vec![]
+                    };
+                    let mut map: HashMap<String, String> = HashMap::new();
+                    let mut ids = vec![];
+                    let mut unavailable = vec![];
+                    for t in &tasks {
+                        let difficulty = normalize_difficulty(&t.difficulty);
+                        let chosen = match model.agent_for(difficulty) {
+                            Some(a) if ready.contains(&a.as_str()) => a,
+                            Some(a) => {
+                                if !unavailable.contains(&a) {
+                                    unavailable.push(a);
+                                }
+                                agent.clone()
+                            }
+                            None => agent.clone(),
+                        };
+                        let id = e
+                            .add_task(t.title.clone(), t.prompt.clone(), t.files.clone(), vec![], Some(chosen))
+                            .unwrap_or_default();
+                        map.insert(t.id.clone(), id.clone());
+                        ids.push((id, difficulty));
+                    }
+                    let mut i = e.lock();
+                    for (t, (id, difficulty)) in tasks.iter().zip(ids) {
+                        let deps: Vec<String> = t.deps.iter().filter_map(|d| map.get(d).cloned()).collect();
+                        if let Some(task) = i.task_mut(&id) {
+                            task.deps = deps;
+                            task.difficulty = difficulty.to_string();
+                        }
+                    }
+                    if model.final_review && tasks.len() >= 2 {
+                        let all: Vec<String> = map.values().cloned().collect();
+                        let titles: Vec<String> = tasks.iter().map(|t| format!("- {}", t.title)).collect();
+                        let prompt = final_review_prompt(&objective, &titles.join("\n"), &model.check_cmd);
+                        drop(i);
+                        let id = e
+                            .add_task(format!("Revisión final: {}", short(&objective, 60)), prompt, vec![], all, Some("claude".into()))
+                            .unwrap_or_default();
+                        i = e.lock();
+                        if let Some(t) = i.task_mut(&id) {
+                            t.final_review = true;
+                        }
+                    }
+                    i.planning = false;
+                    if !unavailable.is_empty() {
+                        i.log(format!(
+                            "Orquestador: {} no está disponible; sus tareas van a {agent}",
+                            unavailable.join(", ")
+                        ));
+                    }
+                    i.log(format!("Orquestador: {} tareas en el tablero", tasks.len()));
+                    i.save();
+                }
+                Err(err) => {
+                    let mut i = e.lock();
+                    i.planning = false;
+                    i.need(None, "plan", format!("El orquestador no pudo planificar: {err:#}"));
+                    i.log(format!("Orquestador: error: {err:#}"));
+                }
+            }
+            e.emit();
+        });
+        Ok(())
+    }
+
+    // -------------------------------------------------------------- terminals
+
+    pub fn pty_write(&self, id: &str, data: &str) {
+        let mut i = self.lock();
+        let mut woke = false;
+        if let Some(live) = i.live.get_mut(id) {
+            let _ = live.writer.write_all(data.as_bytes());
+            let _ = live.writer.flush();
+            live.last_output = Instant::now();
+            live.idle_flagged = false;
+            live.stall_checked = false;
+            woke = true;
+        }
+        if woke && i.task(id).map(|t| t.status) == Some(Status::Waiting) {
+            i.set_status(id, Status::Running, "");
+            i.clear_needs(id);
+            drop(i);
+            self.emit();
+        }
+    }
+
+    pub fn pty_resize(&self, id: &str, cols: u16, rows: u16) {
+        let i = self.lock();
+        if let Some(live) = i.live.get(id) {
+            let _ = live.master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+        }
+    }
+
+    pub fn pty_snapshot(&self, id: &str) -> String {
+        self.lock().scroll.get(id).cloned().unwrap_or_default()
+    }
+
+    fn spawn_pty(
+        self: &Arc<Self>,
+        id: &str,
+        prog: &str,
+        args: &[String],
+        env: &[(String, String)],
+        cwd: &Path,
+        log_path: Option<PathBuf>,
+    ) -> Result<()> {
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 110, pixel_width: 0, pixel_height: 0 })?;
+        let mut cmd = CommandBuilder::new(prog);
+        cmd.args(args);
+        cmd.cwd(cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("COLMENA_TASK", id);
+        cmd.env("PWD", cwd);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = pair
+            .slave
+            .spawn_command(cmd)
+            .with_context(|| format!("no se pudo lanzar «{prog}» (¿está instalado?)"))?;
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader()?;
+        let writer = pair.master.take_writer()?;
+        let killer = child.clone_killer();
+
+        let epoch = {
+            let mut i = self.lock();
+            i.epoch += 1;
+            let epoch = i.epoch;
+            if let Some(old) = i.live.remove(id) {
+                let mut k = old.killer;
+                let _ = k.kill();
+            }
+            let events_offset = fs::metadata(self_events(&i, id)).map(|m| m.len()).unwrap_or(0);
+            i.live.insert(
+                id.to_string(),
+                Live {
+                    epoch,
+                    killer,
+                    writer,
+                    master: pair.master,
+                    last_output: Instant::now(),
+                    idle_flagged: false,
+                    stall_checked: false,
+                    events_offset,
+                },
+            );
+            epoch
+        };
+
+        let e = self.clone();
+        let rid = id.to_string();
+        thread::spawn(move || {
+            let mut log = log_path.and_then(|p| {
+                fs::OpenOptions::new().create(true).append(true).open(p).ok()
+            });
+            let mut buf = [0u8; 16384];
+            let mut carry: Vec<u8> = vec![];
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                if let Some(f) = log.as_mut() {
+                    let _ = f.write_all(&buf[..n]);
+                }
+                carry.extend_from_slice(&buf[..n]);
+                let valid = match std::str::from_utf8(&carry) {
+                    Ok(_) => carry.len(),
+                    Err(err) if err.error_len().is_none() => err.valid_up_to(),
+                    Err(_) => carry.len(),
+                };
+                let text = String::from_utf8_lossy(&carry[..valid]).into_owned();
+                carry.drain(..valid);
+                if text.is_empty() {
+                    continue;
+                }
+                let mut flagged = false;
+                {
+                    let mut i = e.lock();
+                    if let Some(l) = i.live.get_mut(&rid) {
+                        if l.epoch == epoch {
+                            l.last_output = Instant::now();
+                        }
+                    }
+                    if text.contains("No providers are available")
+                        || text.contains("ProviderModelNotFound")
+                        || text.contains("Add credits to continue")
+                    {
+                        let t = i.title(&rid);
+                        flagged |= i.need(
+                            Some(&rid),
+                            "provider",
+                            format!("«{t}»: el agente no tiene modelo disponible. Si es Kilo, inicia sesión una vez con «kilo account login»; si es local, revisa el modelo de Ollama en Ajustes."),
+                        );
+                    }
+                    if text.contains("trust this folder") {
+                        let t = i.title(&rid);
+                        i.set_status(&rid, Status::Waiting, "Pide permiso para trabajar en la carpeta");
+                        flagged |= i.need(
+                            Some(&rid),
+                            "trust",
+                            format!("Claude pregunta si confías en este repositorio («{t}»). Respóndele en su terminal: una vez aceptado, vale para todas las tareas."),
+                        );
+                    }
+                    let s = i.scroll.entry(rid.clone()).or_default();
+                    s.push_str(&text);
+                    if s.len() > SCROLL_CAP {
+                        let mut cut = s.len() - SCROLL_CAP;
+                        while !s.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        s.drain(..cut);
+                    }
+                }
+                let _ = e.app.emit("pty", PtyMsg { id: &rid, data: &text });
+                if flagged {
+                    e.emit();
+                }
+            }
+        });
+
+        let e = self.clone();
+        let wid = id.to_string();
+        thread::spawn(move || {
+            let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+            e.on_exit(&wid, epoch, ok);
+        });
+        Ok(())
+    }
+
+    fn on_exit(self: &Arc<Self>, id: &str, epoch: u64, ok: bool) {
+        let mut i = self.lock();
+        match i.live.get(id) {
+            Some(l) if l.epoch == epoch => {
+                i.live.remove(id);
+            }
+            _ => return,
+        }
+        if id == CHAT {
+            i.chat_busy = false;
+            // A resumed session that dies at once is gone (deleted, other machine): start anew.
+            let gone = matches!(i.chat_started, Some((at, true)) if at.elapsed() < Duration::from_secs(8));
+            i.chat_started = None;
+            let msg = "\r\n\x1b[2m[Colmena] el orquestador se cerró. Pulsa «Abrir» para volver a hablar con él.\x1b[0m\r\n";
+            if !gone {
+                i.scroll.entry(id.to_string()).or_default().push_str(msg);
+            }
+            drop(i);
+            if gone {
+                self.lock().log("Orquestador: la conversación anterior no se pudo recuperar; empiezo una nueva");
+                if let Err(err) = self.chat_start(true) {
+                    self.lock().log(format!("Orquestador: {err:#}"));
+                }
+            } else {
+                let _ = self.app.emit("pty", PtyMsg { id, data: msg });
+            }
+            self.emit();
+            return;
+        }
+        let msg = format!("\r\n\x1b[2m[Colmena] el agente terminó ({})\x1b[0m\r\n", if ok { "ok" } else { "con error" });
+        i.scroll.entry(id.to_string()).or_default().push_str(&msg);
+        let status = i.task(id).map(|t| t.status);
+        drop(i);
+        let _ = self.app.emit("pty", PtyMsg { id, data: &msg });
+        if matches!(status, Some(Status::Running | Status::Waiting)) {
+            self.evaluate(id, true);
+        }
+        self.emit();
+    }
+
+    // ---------------------------------------------------------------- workers
+
+    fn worker_prompt(t: &Task) -> String {
+        let files = if t.files.is_empty() { "(no especificados)".to_string() } else { t.files.join(", ") };
+        format!(
+            "Eres un agente de un equipo coordinado por Colmena. Trabajas en tu propia copia del repositorio \
+(un git worktree) en la rama {branch}; otros agentes trabajan a la vez en otras ramas.\n\n\
+TAREA: {title}\n\n{prompt}\n\n\
+Archivos que te pertenecen: {files}. Evita tocar otros archivos salvo que sea imprescindible.\n\n\
+Memoria compartida del equipo: .colmena/memory.md (en tu carpeta, git la ignora). Léela antes de empezar y añade al final lo que aprendas que sirva a \
+otros agentes (convenciones, decisiones, trampas).\n\n\
+Reglas:\n\
+- No hagas push, ni abras pull requests, ni crees tags, ni despliegues. Colmena integra tu trabajo en local.\n\
+- Si necesitas una decisión del usuario, pregunta y espera su respuesta.\n\
+- Cuando termines del todo, haz commit de todo tu trabajo en esta rama (git add -A && git commit). Ese commit es tu entrega.",
+            branch = t.branch(),
+            title = t.title,
+            prompt = t.prompt,
+        )
+    }
+
+    /// Starts (or resumes) the agent of a task. `message` replaces the task prompt.
+    fn spawn_worker(self: &Arc<Self>, id: &str, message: Option<String>) -> Result<()> {
+        let (project, task, settings) = {
+            let i = self.lock();
+            let t = i.task(id).cloned().ok_or_else(|| anyhow!("tarea desconocida"))?;
+            (i.dir()?, t, i.board.settings.clone())
+        };
+        if task.agent == "local" {
+            crate::agents::ensure_ollama()?;
+        }
+        let wt = worktree(&project, id);
+        let resume = wt.exists() && task.base.is_some();
+        if !resume {
+            let base = git(&project, &["rev-parse", "HEAD"])?;
+            let _ = git(&project, &["worktree", "prune"]);
+            git(&project, &["worktree", "add", "-f", "-B", &task.branch(), &wt.display().to_string(), &base])?;
+            fs::create_dir_all(wt.join(".colmena"))?;
+            let _ = fs::copy(memory_path(&project), wt.join(".colmena/memory.md"));
+            let mut i = self.lock();
+            if let Some(t) = i.task_mut(id) {
+                t.base = Some(base);
+            }
+        }
+        link_shared_dirs(&project, &wt);
+        // After a change of agent, the new one gets the whole task, not a "continue".
+        // Headless agents never continue either: their runs are one-shot, and resuming one
+        // that ended badly (Kilo after a rejected permission) hangs without a word.
+        let handoff = resume && (task.handoff || task.agent != "claude");
+        let resume = resume && !handoff;
+        let text = match message {
+            _ if handoff => {
+                let who = if task.handoff { "Otro agente empezó" } else { "Una ejecución anterior empezó" };
+                let mut t = format!(
+                    "{}\n\n{who} esta tarea antes que tú. Mira lo que ya hay en la rama \
+(git log {base}..HEAD y git status) y continúa a partir de ahí.",
+                    Self::worker_prompt(&task),
+                    base = task.base.as_deref().unwrap_or("HEAD"),
+                );
+                if let Some(m) = message {
+                    t.push_str(&format!("\n\nAdemás: {m}"));
+                }
+                t
+            }
+            Some(m) => m,
+            None if resume => format!(
+                "Continúa con tu tarea «{}» donde la dejaste. Cuando termines del todo, haz commit de todo en esta rama.",
+                task.title
+            ),
+            None => Self::worker_prompt(&task),
+        };
+
+        let (prog, args, env) = match crate::agents::run_cmd(&task.agent, &settings, resume) {
+            Some(mut cmd) => {
+                cmd.args.push(text);
+                (cmd.prog, cmd.args, cmd.env)
+            }
+            None => {
+                let events = run_dir(&project).join(format!("{id}.events"));
+                let hook = |kind: &str| {
+                    serde_json::json!([{ "hooks": [{ "type": "command",
+                        "command": format!("printf '{kind}\\n' >> '{}'", events.display()) }] }])
+                };
+                let hooks = serde_json::json!({ "hooks": { "Stop": hook("stop"), "Notification": hook("notify") } });
+                let settings_file = run_dir(&project).join(format!("{id}.settings.json"));
+                fs::write(&settings_file, hooks.to_string())?;
+                let mut a = vec![
+                    "--permission-mode".to_string(),
+                    // Always automatic: Claude decides on its own which actions are safe.
+                    "auto".to_string(),
+                    "--settings".into(),
+                    settings_file.display().to_string(),
+                ];
+                if resume {
+                    a.push("--continue".into());
+                }
+                a.push(text);
+                ("claude", a, vec![])
+            }
+        };
+
+        self.spawn_pty(id, prog, &args, &env, &wt, Some(run_dir(&project).join(format!("{id}.log"))))?;
+        let mut i = self.lock();
+        i.set_status(id, Status::Running, "");
+        if let Some(t) = i.task_mut(id) {
+            t.handoff = false;
+        }
+        let verb = if resume { "Reanudada" } else { "Arranca" };
+        let t = i.title(id);
+        i.log(format!("{verb}: {t} ({})", task.agent));
+        i.save();
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    /// Decides what a stopped agent left: a delivery, a question, or nothing.
+    fn evaluate(self: &Arc<Self>, id: &str, finished: bool) {
+        let (project, task) = {
+            let i = self.lock();
+            match (i.project.clone(), i.task(id).cloned()) {
+                (Some(p), Some(t)) => (p, t),
+                _ => return,
+            }
+        };
+        if !task.status.active() {
+            return;
+        }
+        let wt = worktree(&project, id);
+        let base = task.base.clone().unwrap_or_default();
+        let commits = git::commits_since(&wt, &base);
+        let dirty = git::is_dirty(&wt, true).unwrap_or(false);
+
+        if commits > 0 || (finished && dirty) {
+            if let Err(err) = self.deliver(id) {
+                self.fail(id, &format!("No se pudo entregar: {err:#}"));
+            }
+            return;
+        }
+        let mut i = self.lock();
+        let t = task.title.clone();
+        // A review that found nothing to fix is a good outcome, not a failure.
+        if task.final_review && !dirty {
+            if let Some(live) = i.live.remove(id) {
+                let mut k = live.killer;
+                let _ = k.kill();
+            }
+            i.set_status(id, Status::Landed, "Sin errores que corregir");
+            i.usage_queue.push(id.to_string());
+            i.clear_needs(id);
+            i.log(format!("{t}: sin errores que corregir"));
+            i.save();
+            drop(i);
+            self.emit();
+            return;
+        }
+        if finished {
+            drop(i);
+            self.fail(id, "el agente terminó sin hacer cambios");
+            return;
+        }
+        i.set_status(id, Status::Waiting, "Espera tu respuesta");
+        if dirty {
+            i.need(Some(id), "stopped", format!("«{t}» se detuvo con cambios sin commit. Respóndele en su terminal o pulsa Entregar."));
+        } else {
+            i.need(Some(id), "stopped", format!("«{t}» se detuvo y espera tu respuesta."));
+        }
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    fn deliver(self: &Arc<Self>, id: &str) -> Result<()> {
+        let (project, title) = {
+            let i = self.lock();
+            (i.dir()?, i.title(id))
+        };
+        let wt = worktree(&project, id);
+        merge_memory(&project, &wt);
+        git::commit_all(&wt, &format!("colmena: {title}"))?;
+        // No delivery waits for the user: Claude's final review checks the whole objective.
+        let review: Option<String> = None;
+        let mut i = self.lock();
+        if let Some(t) = i.task_mut(id) {
+            t.delivered_at = now();
+            match &review {
+                Some(why) => {
+                    t.status = Status::Review;
+                    t.review_reason = why.clone();
+                    t.note = "Espera tu revisión".into();
+                }
+                None => {
+                    t.status = Status::Delivered;
+                    t.review_reason.clear();
+                    t.note = "En cola para integrar".into();
+                }
+            }
+        }
+        i.clear_needs(id);
+        i.usage_queue.push(id.to_string());
+        match review {
+            Some(why) => {
+                i.need(Some(id), "review", format!("«{title}» está entregada pero {why}. Revísala antes de integrarla."));
+                i.log(format!("Por revisar: {title} ({why})"));
+            }
+            None => i.log(format!("Entregada: {title}")),
+        }
+        i.save();
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    // ------------------------------------------------------- orchestrator chat
+
+    /// Opens the orchestrator chat: Claude Code in the main checkout, resuming its session.
+    /// `fresh` ends the current conversation and starts a new one.
+    pub fn chat_start(self: &Arc<Self>, fresh: bool) -> Result<()> {
+        let (project, session, resume) = {
+            let mut i = self.lock();
+            let project = i.dir()?;
+            if i.live.contains_key(CHAT) && !fresh {
+                return Ok(());
+            }
+            if fresh || i.board.chat_session.is_empty() {
+                i.board.chat_session = uuid::Uuid::new_v4().to_string();
+                i.scroll.remove(CHAT);
+                i.save();
+                (project, i.board.chat_session.clone(), false)
+            } else {
+                (project, i.board.chat_session.clone(), true)
+            }
+        };
+        let run = run_dir(&project);
+        let events = run.join(format!("{CHAT}.events"));
+        let hook = |kind: &str| {
+            serde_json::json!([{ "hooks": [{ "type": "command",
+                "command": format!("printf '{kind}\\n' >> '{}'", events.display()) }] }])
+        };
+        let hooks = serde_json::json!({ "hooks": {
+            "UserPromptSubmit": hook("busy"), "Stop": hook("stop"), "Notification": hook("notify") } });
+        let settings_file = run.join(format!("{CHAT}.settings.json"));
+        fs::write(&settings_file, hooks.to_string())?;
+        let mut args = vec![
+            "--permission-mode".to_string(),
+            "auto".into(),
+            "--settings".into(),
+            settings_file.display().to_string(),
+            "--append-system-prompt".into(),
+            chat_prompt(),
+        ];
+        if resume {
+            args.push("--resume".into());
+        } else {
+            args.push("--session-id".into());
+        }
+        args.push(session);
+        {
+            let mut i = self.lock();
+            i.chat_busy = false;
+        }
+        self.spawn_pty(CHAT, "claude", &args, &[], &project, Some(run.join(format!("{CHAT}.log"))))?;
+        let mut i = self.lock();
+        i.chat_started = Some((Instant::now(), resume));
+        i.log(if resume { "Orquestador: conversación recuperada" } else { "Orquestador: conversación nueva" });
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    /// Work the chat hands to the team: JSON files in .colmena/inbox/. Returns true if any was taken.
+    fn read_inbox(self: &Arc<Self>) -> bool {
+        let Some(project) = self.lock().project.clone() else { return false };
+        let dir = project.join(".colmena/inbox");
+        let Ok(entries) = fs::read_dir(&dir) else { return false };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        let mut taken = false;
+        for f in files {
+            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let v: serde_json::Value = match serde_json::from_str(&text) {
+                Ok(v) => v,
+                // Maybe still being written: try again on the next tick, and give up after a minute.
+                Err(_) => {
+                    let old = fs::metadata(&f)
+                        .and_then(|m| m.modified())
+                        .map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(60))
+                        .unwrap_or(true);
+                    if old {
+                        let _ = fs::rename(&f, f.with_extension("json.mal"));
+                        self.lock().log(format!("Orquestador: {} no es JSON válido; lo ignoro", f.display()));
+                        taken = true;
+                    }
+                    continue;
+                }
+            };
+            let str_of = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let list_of = |v: &serde_json::Value, k: &str| -> Vec<String> {
+                v.get(k)
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+                    .unwrap_or_default()
+            };
+            let agent = Some(str_of(&v, "agente")).filter(|a| !a.is_empty());
+            let result = if let Some(obj) = Some(str_of(&v, "objetivo")).filter(|o| !o.is_empty()) {
+                if self.lock().planning {
+                    continue; // the planner is busy: keep it for later
+                }
+                self.plan(obj.clone(), agent).map(|_| format!("objetivo enviado al planificador: «{}»", short(&obj, 80)))
+            } else if let Some(t) = v.get("tarea") {
+                let title = str_of(t, "titulo");
+                let prompt = str_of(t, "instrucciones");
+                let agent = Some(str_of(t, "agente")).filter(|a| !a.is_empty()).or(agent);
+                if title.is_empty() {
+                    Err(anyhow!("la tarea no tiene título"))
+                } else {
+                    let prompt = if prompt.is_empty() { title.clone() } else { prompt };
+                    self.add_task(title.clone(), prompt, list_of(t, "archivos"), vec![], agent)
+                        .map(|_| format!("tarea añadida al tablero: «{title}»"))
+                }
+            } else {
+                Err(anyhow!("no tiene «objetivo» ni «tarea»"))
+            };
+            let _ = fs::remove_file(&f);
+            let mut i = self.lock();
+            match result {
+                Ok(what) => i.log(format!("Orquestador: {what}")),
+                Err(err) => {
+                    i.need(None, "inbox", format!("El orquestador mandó trabajo que no pude usar: {err:#}"));
+                }
+            }
+            taken = true;
+        }
+        taken
+    }
+
+    // ---------------------------------------------------------------- monitor
+
+    fn monitor(self: &Arc<Self>) {
+        // Hook events and idle agents.
+        let mut stops = vec![];
+        let mut changed = false;
+        let mut usage_ids = vec![];
+        let mut stalled = vec![];
+        {
+            let mut guard = self.lock();
+            let i = &mut *guard;
+            let Some(project) = i.project.clone() else { return };
+
+            // Working time, and which tasks to re-read usage for.
+            let tick = Instant::now();
+            let dt = i.last_tick.map(|t| tick - t).unwrap_or_default().as_millis() as u64;
+            i.last_tick = Some(tick);
+            i.ticks += 1;
+            for t in i.board.tasks.iter_mut().filter(|t| t.status == Status::Running) {
+                t.active_ms += dt.min(5_000);
+            }
+            usage_ids.append(&mut i.usage_queue);
+            if i.ticks % 25 == 0 {
+                usage_ids.extend(i.board.tasks.iter().filter(|t| t.status.active()).map(|t| t.id.clone()));
+                i.save();
+            }
+            let ids: Vec<String> = i.live.keys().cloned().collect();
+            for id in ids {
+                let path = run_dir(&project).join(format!("{id}.events"));
+                if id == CHAT {
+                    let Some(live) = i.live.get_mut(&id) else { continue };
+                    if let Ok(data) = fs::read(&path) {
+                        if (data.len() as u64) > live.events_offset {
+                            let new = String::from_utf8_lossy(&data[live.events_offset as usize..]).into_owned();
+                            live.events_offset = data.len() as u64;
+                            for ev in new.lines() {
+                                let busy = ev == "busy";
+                                if (ev == "busy" || ev == "stop") && i.chat_busy != busy {
+                                    i.chat_busy = busy;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let headless = i.task(&id).map(|t| t.agent != "claude").unwrap_or(false);
+                let Some(live) = i.live.get_mut(&id) else { continue };
+                let mut events = vec![];
+                if let Ok(data) = fs::read(&path) {
+                    if (data.len() as u64) > live.events_offset {
+                        let new = String::from_utf8_lossy(&data[live.events_offset as usize..]).into_owned();
+                        live.events_offset = data.len() as u64;
+                        events.extend(new.lines().map(String::from));
+                    }
+                }
+                let idle = live.last_output.elapsed() > Duration::from_secs(IDLE_SECS) && !live.idle_flagged;
+                // A headless agent that went quiet for long may have finished but hung on exit.
+                if headless && live.last_output.elapsed() > Duration::from_secs(STALL_SECS) && !live.stall_checked {
+                    live.stall_checked = true;
+                    stalled.push(id.clone());
+                }
+                if idle {
+                    live.idle_flagged = true;
+                }
+                let status = i.task(&id).map(|t| t.status);
+                let title = i.title(&id);
+                for ev in events {
+                    match ev.as_str() {
+                        "stop" if matches!(status, Some(Status::Running | Status::Waiting)) => stops.push(id.clone()),
+                        "notify" if status == Some(Status::Running) => {
+                            i.set_status(&id, Status::Waiting, "Pide tu atención");
+                            i.need(Some(&id), "attention", format!("«{title}» pide tu atención (permiso o pregunta)."));
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if idle && status == Some(Status::Running) {
+                    i.need(Some(&id), "idle", format!("«{title}» lleva {IDLE_SECS} s sin actividad; puede estar esperándote."));
+                    changed = true;
+                }
+            }
+        }
+        if self.read_inbox() {
+            changed = true;
+        }
+        for id in stops {
+            self.evaluate(&id, false);
+        }
+        for id in stalled {
+            let (project, base, active) = {
+                let i = self.lock();
+                let t = i.task(&id);
+                (i.project.clone(), t.and_then(|t| t.base.clone()), t.map(|t| t.status.active()).unwrap_or(false))
+            };
+            if let (Some(p), Some(base), true) = (project, base, active) {
+                if git::commits_since(&worktree(&p, &id), &base) > 0 {
+                    {
+                        let mut i = self.lock();
+                        if let Some(live) = i.live.remove(&id) {
+                            let mut k = live.killer;
+                            let _ = k.kill();
+                        }
+                        let t = i.title(&id);
+                        i.log(format!("{t}: el agente ya había hecho commit y se quedó parado; Colmena lo cierra y entrega"));
+                    }
+                    if let Err(err) = self.deliver(&id) {
+                        self.fail(&id, &format!("No se pudo entregar: {err:#}"));
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if !usage_ids.is_empty() && self.refresh_usage(&usage_ids) {
+            changed = true;
+        }
+        if changed {
+            self.emit();
+        }
+        self.night_tick();
+        self.schedule();
+        self.maybe_land();
+    }
+
+    /// Re-reads the usage of some tasks. Returns true if anything changed.
+    fn refresh_usage(&self, ids: &[String]) -> bool {
+        let (project, items) = {
+            let i = self.lock();
+            let Some(p) = i.project.clone() else { return false };
+            let mut seen = std::collections::HashSet::new();
+            let items: Vec<(String, String)> = ids
+                .iter()
+                .filter(|id| seen.insert(id.to_string()))
+                .filter_map(|id| i.task(id).map(|t| (t.id.clone(), t.agent.clone())))
+                .collect();
+            (p, items)
+        };
+        let read: Vec<(String, crate::usage::Usage)> = items
+            .into_iter()
+            .map(|(id, agent)| {
+                let u = crate::usage::task_usage(&agent, &worktree(&project, &id));
+                (id, u)
+            })
+            .collect();
+        let mut i = self.lock();
+        let mut changed = false;
+        for (id, u) in read {
+            if let Some(t) = i.task_mut(&id) {
+                // A removed record never lowers what was already counted.
+                if u != t.usage && u.cost + (u.input + u.output) as f64 >= t.usage.cost + (t.usage.input + t.usage.output) as f64 {
+                    t.usage = u;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            i.save();
+        }
+        changed
+    }
+
+    // ---------------------------------------------------------------- review
+
+    pub fn task_diff(&self, id: &str) -> Result<String> {
+        let (project, task) = {
+            let i = self.lock();
+            (i.dir()?, i.task(id).cloned().ok_or_else(|| anyhow!("tarea desconocida"))?)
+        };
+        let base = task.base.clone().ok_or_else(|| anyhow!("la tarea no tiene rama todavía"))?;
+        let stat = git(&project, &["diff", "--stat", &base, &task.branch()])?;
+        let mut diff = git(&project, &["diff", &base, &task.branch()])?;
+        if diff.len() > 600_000 {
+            let mut cut = 600_000;
+            while !diff.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            diff.truncate(cut);
+            diff.push_str("\n… (diff recortado)");
+        }
+        Ok(format!("{stat}\n\n{diff}"))
+    }
+
+    pub fn approve_review(&self, id: &str) {
+        let mut i = self.lock();
+        if i.task(id).map(|t| t.status) != Some(Status::Review) {
+            return;
+        }
+        if let Some(t) = i.task_mut(id) {
+            t.status = Status::Delivered;
+            t.delivered_at = now();
+            t.note = "Aprobada; en cola para integrar".into();
+        }
+        i.clear_needs(id);
+        let t = i.title(id);
+        i.log(format!("Aprobada por ti: {t}"));
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    pub fn reject_review(self: &Arc<Self>, id: &str, comment: &str) {
+        let title = {
+            let mut i = self.lock();
+            if i.task(id).map(|t| t.status) != Some(Status::Review) {
+                return;
+            }
+            i.clear_needs(id);
+            let t = i.title(id);
+            i.log(format!("Pides cambios: {t}"));
+            t
+        };
+        let comment = comment.split_whitespace().collect::<Vec<_>>().join(" ");
+        let msg = format!(
+            "Colmena: el usuario revisó tu entrega «{title}» y pide cambios: {comment} Haz los cambios y vuelve a hacer commit de todo cuando termines."
+        );
+        self.resume_with(id, msg, "Cambios pedidos en la revisión");
+    }
+
+    /// Wakes a task's agent with a message: typed into its terminal if it is still
+    /// open, or by starting it again on its session.
+    fn resume_with(self: &Arc<Self>, id: &str, msg: String, note: &str) {
+        let has_live = {
+            let mut i = self.lock();
+            i.set_status(id, Status::Running, note);
+            i.save();
+            i.live.contains_key(id)
+        };
+        self.emit();
+        if has_live {
+            let e = self.clone();
+            let id = id.to_string();
+            thread::spawn(move || {
+                e.pty_write(&id, &msg);
+                thread::sleep(Duration::from_millis(400));
+                e.pty_write(&id, "\r");
+            });
+        } else if let Err(err) = self.spawn_worker(id, Some(msg)) {
+            self.fail(id, &format!("{err:#}"));
+        }
+    }
+
+    // ----------------------------------------------------------- night shift
+
+    pub fn set_paused(&self, paused: bool) {
+        let mut i = self.lock();
+        i.board.paused = paused;
+        i.log(if paused { "En pausa: no arrancará ninguna tarea nueva" } else { "Reanudado" });
+        i.save();
+        drop(i);
+        self.emit();
+    }
+
+    pub fn night_start(
+        self: &Arc<Self>,
+        objectives: Vec<String>,
+        agent: String,
+        until: &str,
+        max_tasks: u32,
+        max_cost: f64,
+    ) -> Result<()> {
+        use chrono::{Local, NaiveTime, TimeZone};
+        let objectives: Vec<String> = objectives.into_iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
+        let time = NaiveTime::parse_from_str(until.trim(), "%H:%M").map_err(|_| anyhow!("Hora no válida: usa HH:MM"))?;
+        let now_l = Local::now();
+        let mut end = Local
+            .from_local_datetime(&now_l.date_naive().and_time(time))
+            .earliest()
+            .ok_or_else(|| anyhow!("Hora no válida"))?;
+        if end <= now_l {
+            end += chrono::Duration::days(1);
+        }
+        let mut i = self.lock();
+        i.dir()?;
+        if i.board.night.is_some() {
+            bail!("Ya hay un turno de noche en marcha");
+        }
+        let start_cost = i.total_cost();
+        i.board.night = Some(Night {
+            objectives: objectives.clone(),
+            agent,
+            until: end.timestamp() as u64,
+            max_tasks,
+            max_cost,
+            started_at: now(),
+            start_cost,
+            planned: 0,
+            tasks: vec![],
+        });
+        i.board.paused = false;
+        i.log(format!(
+            "Turno de noche hasta las {}: {} objetivo(s)",
+            end.format("%H:%M"),
+            objectives.len()
+        ));
+        i.save();
+        drop(i);
+        self.emit();
+        Ok(())
+    }
+
+    pub fn night_stop(self: &Arc<Self>) {
+        self.end_night("lo terminaste tú");
+    }
+
+    fn night_tick(self: &Arc<Self>) {
+        enum Step {
+            Nothing,
+            Plan(String, String),
+            End(&'static str),
+        }
+        let step = {
+            let mut i = self.lock();
+            let spent = i.total_cost();
+            let planning = i.planning;
+            let tasks = i.board.tasks.clone();
+            let Some(n) = i.board.night.as_mut() else { return };
+            let spent = spent - n.start_cost;
+            let busy = tasks.iter().any(|t| {
+                n.tasks.contains(&t.id)
+                    && matches!(t.status, Status::Pending | Status::Running | Status::Delivered | Status::Landing)
+            });
+            let more_objectives = n.planned < n.objectives.len();
+            let room = n.max_tasks == 0 || (n.tasks.len() as u32) < n.max_tasks;
+            if now() >= n.until {
+                Step::End("llegó la hora de parar")
+            } else if n.max_cost > 0.0 && spent >= n.max_cost {
+                Step::End("se alcanzó el presupuesto")
+            } else if !planning && more_objectives && room {
+                let o = n.objectives[n.planned].clone();
+                n.planned += 1;
+                Step::Plan(o, n.agent.clone())
+            } else if !planning && !busy && (!more_objectives || !room) {
+                Step::End("no queda trabajo que pueda hacer sin ti")
+            } else {
+                Step::Nothing
+            }
+        };
+        match step {
+            Step::Nothing => {}
+            Step::Plan(objective, agent) => {
+                if let Err(err) = self.plan(objective, Some(agent)) {
+                    self.lock().log(format!("Turno de noche: {err:#}"));
+                }
+            }
+            Step::End(why) => self.end_night(why),
+        }
+    }
+
+    fn end_night(self: &Arc<Self>, why: &str) {
+        let ids: Vec<String> = match &self.lock().board.night {
+            Some(n) => n.tasks.clone(),
+            None => return,
+        };
+        self.refresh_usage(&ids);
+        let (project, report) = {
+            let mut i = self.lock();
+            let Some(night) = i.board.night.take() else { return };
+            i.board.paused = true;
+            // Agents still working stop; their worktrees stay, and they resume later.
+            let running: Vec<String> = i
+                .board
+                .tasks
+                .iter()
+                .filter(|t| t.status == Status::Running)
+                .map(|t| t.id.clone())
+                .collect();
+            for id in &running {
+                if let Some(live) = i.live.remove(id) {
+                    let mut k = live.killer;
+                    let _ = k.kill();
+                }
+                i.set_status(id, Status::Pending, "Parada al acabar la noche; seguirá al reanudar");
+            }
+            let report = night_report(&i.board.tasks, &night, why, i.total_cost() - night.start_cost);
+            i.log(format!("Fin del turno de noche: {why}"));
+            (i.project.clone(), report)
+        };
+        if let Some(p) = project {
+            let dir = p.join(".colmena/reports");
+            let _ = fs::create_dir_all(&dir);
+            let file = dir.join(format!("{}.md", chrono::Local::now().format("%Y-%m-%d-%H%M")));
+            if fs::write(&file, report).is_ok() {
+                let mut i = self.lock();
+                i.board.unread_report = Some(file.display().to_string());
+                i.need(None, "report", "El turno de noche ha terminado: tienes el informe listo.".into());
+            }
+        }
+        self.lock().save();
+        self.emit();
+    }
+
+    pub fn reports(&self) -> Vec<String> {
+        let Some(p) = self.lock().project.clone() else { return vec![] };
+        let mut list: Vec<String> = fs::read_dir(p.join(".colmena/reports"))
+            .map(|d| d.flatten().map(|e| e.path().display().to_string()).filter(|f| f.ends_with(".md")).collect())
+            .unwrap_or_default();
+        list.sort();
+        list.reverse();
+        list
+    }
+
+    pub fn read_report(&self, path: &str) -> Result<String> {
+        let p = self.lock().dir()?;
+        let path = PathBuf::from(path);
+        if !path.starts_with(p.join(".colmena/reports")) {
+            bail!("Ese informe no es de este proyecto");
+        }
+        let text = fs::read_to_string(&path)?;
+        let mut i = self.lock();
+        if i.board.unread_report.as_deref() == Some(&*path.display().to_string()) {
+            i.board.unread_report = None;
+            i.needs.retain(|n| n.kind != "report");
+            i.save();
+            drop(i);
+            self.emit();
+        }
+        Ok(text)
+    }
+
+    fn schedule(self: &Arc<Self>) {
+        let start: Vec<String> = {
+            let mut i = self.lock();
+            // While the planner adds tasks, their deps are not wired yet: wait for it.
+            if i.project.is_none() || i.board.paused || i.planning {
+                return;
+            }
+            let max = i.board.settings.max_agents.max(1);
+            let mut active = i.board.tasks.iter().filter(|t| t.status.active()).count();
+            let mut held: Vec<Vec<String>> = i
+                .board
+                .tasks
+                .iter()
+                .filter(|t| t.status.holds_files())
+                .map(|t| t.files.clone())
+                .collect();
+            let mut picked = vec![];
+            for t in &i.board.tasks {
+                if active >= max {
+                    break;
+                }
+                if t.status != Status::Pending {
+                    continue;
+                }
+                // The final review does not wait for tasks you cancelled.
+                let deps_ok = t.deps.iter().all(|d| {
+                    i.task(d)
+                        .map(|x| x.status == Status::Landed || (t.final_review && x.status == Status::Cancelled))
+                        .unwrap_or(true)
+                });
+                if !deps_ok || held.iter().any(|h| overlaps(h, &t.files)) {
+                    continue;
+                }
+                held.push(t.files.clone());
+                picked.push(t.id.clone());
+                active += 1;
+            }
+            for id in &picked {
+                i.set_status(id, Status::Running, "Arrancando…");
+            }
+            picked
+        };
+        for id in start {
+            let e = self.clone();
+            thread::spawn(move || {
+                if let Err(err) = e.spawn_worker(&id, None) {
+                    e.fail(&id, &format!("{err:#}"));
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- landing
+
+    fn maybe_land(self: &Arc<Self>) {
+        let project = {
+            let i = self.lock();
+            // The orchestrator chat is editing main: merging now would mix its half-done work in.
+            if i.landing.is_some() || i.chat_busy || !i.board.tasks.iter().any(|t| t.status == Status::Delivered) {
+                return;
+            }
+            match i.project.clone() {
+                Some(p) => p,
+                None => return,
+            }
+        };
+        if git::is_dirty(&project, false).unwrap_or(true) {
+            let mut i = self.lock();
+            if i.need(None, "dirty", "Tu copia de trabajo tiene cambios sin commit: haz commit o stash para que Colmena pueda integrar las entregas.".into()) {
+                drop(i);
+                self.emit();
+            }
+            return;
+        }
+        let id = {
+            let mut i = self.lock();
+            i.needs.retain(|n| !(n.kind == "dirty" && n.task_id.is_none()));
+            if i.landing.is_some() {
+                return;
+            }
+            let Some(id) = i
+                .board
+                .tasks
+                .iter()
+                .filter(|t| t.status == Status::Delivered)
+                .min_by_key(|t| t.delivered_at)
+                .map(|t| t.id.clone())
+            else {
+                return;
+            };
+            i.landing = Some(id.clone());
+            i.set_status(&id, Status::Landing, "Integrando…");
+            id
+        };
+        self.emit();
+        let e = self.clone();
+        thread::spawn(move || e.land(&id, &project));
+    }
+
+    fn land(self: &Arc<Self>, id: &str, project: &Path) {
+        let (task, check) = {
+            let i = self.lock();
+            (i.task(id).cloned(), i.board.settings.check_cmd.clone())
+        };
+        let Some(task) = task else {
+            self.lock().landing = None;
+            return;
+        };
+        let main = git::current_branch(project).unwrap_or_else(|| "HEAD".into());
+        let msg = format!("colmena: {} ({})", task.title, task.branch());
+
+        let merged = git(project, &["merge", "--no-ff", "--no-edit", "-m", &msg, &task.branch()]);
+        if let Err(err) = merged.and_then(|_| Ok(())).or_else(|err| resolve_ignored_conflicts(project, &msg).map_err(|_| err)) {
+            let _ = git(project, &["merge", "--abort"]);
+            let err = format!("{err:#}");
+            if err.contains("would be overwritten") || err.contains("sobrescrit") {
+                let mut i = self.lock();
+                i.landing = None;
+                i.set_status(id, Status::Delivered, "Esperando a que tu copia de trabajo esté limpia");
+                i.need(Some(id), "dirty", format!("No se puede integrar «{}»: tienes archivos locales que se sobrescribirían.", task.title));
+                drop(i);
+                self.emit();
+                return;
+            }
+            self.send_back(id, &main, "hubo un conflicto al integrarla en la rama principal", &err);
+            return;
+        }
+
+        if !check.trim().is_empty() {
+            {
+                let mut i = self.lock();
+                i.set_status(id, Status::Landing, "Ejecutando la comprobación…");
+            }
+            self.emit();
+            let out = Command::new("sh")
+                .args(["-c", &format!("{check} 2>&1")])
+                .current_dir(project)
+                .stdin(Stdio::null())
+                .output();
+            let (ok, text) = match out {
+                Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
+                Err(e) => (false, e.to_string()),
+            };
+            // The tree was clean before the merge, so whatever tracked file changed now was
+            // the check's doing (build caches, lockfiles): left there it blocks every landing.
+            let _ = git(project, &["checkout", "--", "."]);
+            if !ok {
+                let reverted = git(project, &["revert", "-m", "1", "--no-edit", "HEAD"]);
+                if let Err(err) = reverted {
+                    let mut i = self.lock();
+                    i.need(None, "revert", format!("No se pudo revertir la integración de «{}»: {err:#}", task.title));
+                }
+                self.send_back(id, &main, "la comprobación falló tras integrarla (Colmena revirtió la integración)", &tail(&strip_ansi(&text), 6000));
+                return;
+            }
+        }
+
+        let mut i = self.lock();
+        i.landing = None;
+        if let Some(live) = i.live.remove(id) {
+            let mut k = live.killer;
+            let _ = k.kill();
+        }
+        i.set_status(id, Status::Landed, "");
+        i.usage_queue.push(id.to_string());
+        i.clear_needs(id);
+        i.log(format!("Integrada en {main}: {}", task.title));
+        i.save();
+        drop(i);
+        let wt = worktree(project, id);
+        let _ = git(project, &["worktree", "remove", "--force", &wt.display().to_string()]);
+        let _ = git(project, &["branch", "-D", &task.branch()]);
+        self.emit();
+        self.maybe_install(project, false);
+    }
+
+    /// Installs now, even if some task is still open.
+    pub fn install_now(self: &Arc<Self>) -> Result<()> {
+        let project = self.lock().dir()?;
+        self.maybe_install(&project, true);
+        Ok(())
+    }
+
+    /// Once every task is integrated, installs the result: the install command from the
+    /// settings, or the project's ./instalar.sh. Each commit is installed only once.
+    fn maybe_install(self: &Arc<Self>, project: &Path, force: bool) {
+        let cmd = {
+            let mut i = self.lock();
+            let s = &i.board.settings;
+            let done = !i.board.tasks.is_empty()
+                && i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled));
+            if !force && (!s.auto_install || !done) {
+                return;
+            }
+            let Ok(head) = git(project, &["rev-parse", "HEAD"]) else { return };
+            if !force && head == i.board.installed_head {
+                return;
+            }
+            let cmd = if !s.install_cmd.trim().is_empty() {
+                s.install_cmd.clone()
+            } else if project.join("instalar.sh").is_file() {
+                "sh ./instalar.sh".to_string()
+            } else {
+                i.board.installed_head = head;
+                i.log("Todo integrado. No hay instalar.sh ni comando de instalación: no se instala nada");
+                i.save();
+                drop(i);
+                self.emit();
+                return;
+            };
+            i.board.installed_head = head;
+            i.log(format!("Todo integrado: instalando ({cmd})…"));
+            i.save();
+            cmd
+        };
+        self.emit();
+        let e = self.clone();
+        let project = project.to_path_buf();
+        thread::spawn(move || {
+            let out = Command::new("sh")
+                .args(["-c", &format!("{cmd} 2>&1")])
+                .current_dir(&project)
+                .stdin(Stdio::null())
+                .output();
+            // Like the check: what the install changed in tracked files must not block landings.
+            let _ = git(&project, &["checkout", "--", "."]);
+            let name = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let (ok, text) = match out {
+                Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
+                Err(err) => (false, err.to_string()),
+            };
+            let mut i = e.lock();
+            if ok {
+                i.log(format!("Instalado: {name}"));
+                i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
+                i.need(None, "installed", format!("{name} está instalado con lo último que hizo el equipo."));
+                notify(&format!("{name} instalado"), "El equipo terminó y Colmena lo ha instalado.");
+            } else {
+                // Let the next landing try again.
+                i.board.installed_head.clear();
+                i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
+                i.log(format!("Falló la instalación de {name}"));
+                i.need(None, "install", format!("No se pudo instalar {name}:\n{}", tail(&strip_ansi(&text), 1500)));
+                notify(&format!("No se pudo instalar {name}"), "Mira el aviso en Colmena.");
+            }
+            i.save();
+            drop(i);
+            e.emit();
+        });
+    }
+
+    fn send_back(self: &Arc<Self>, id: &str, main: &str, reason: &str, details: &str) {
+        let (project, attempts, max, title) = {
+            let mut i = self.lock();
+            i.landing = None;
+            let max = i.board.settings.max_attempts.max(1);
+            let Some(t) = i.task_mut(id) else { return };
+            t.attempts += 1;
+            let a = t.attempts;
+            let title = t.title.clone();
+            i.log(format!("Devuelta ({a}/{max}): {title}: {reason}"));
+            (i.project.clone(), a, max, title)
+        };
+        let Some(project) = project else { return };
+        if attempts >= max {
+            self.fail(id, &format!("{reason}; agotados {max} intentos"));
+            return;
+        }
+        let file = worktree(&project, id).join(".colmena/feedback.md");
+        let _ = fs::create_dir_all(file.parent().unwrap());
+        let _ = fs::write(&file, format!("# Entrega devuelta: {title}\n\nMotivo: {reason}\n\n```\n{details}\n```\n"));
+        let msg = format!(
+            "Colmena: tu entrega no se pudo integrar: {reason}. Lee los detalles en .colmena/feedback.md. Integra la rama principal en la tuya con `git merge {main}`, arregla el problema y haz commit de todo cuando termines."
+        );
+        self.resume_with(id, msg, &format!("Devuelta: {reason}"));
+    }
+}
+
+fn money(v: f64) -> String {
+    format!("{:.2} $", v.max(0.0)).replace('.', ",")
+}
+
+fn fmt_ms(ms: u64) -> String {
+    let m = ms / 60_000;
+    if m == 0 {
+        return "menos de 1 min".into();
+    }
+    if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") }
+}
+
+fn night_report(tasks: &[Task], n: &Night, why: &str, spent: f64) -> String {
+    use chrono::{Local, TimeZone};
+    let fmt = |t: u64| Local.timestamp_opt(t as i64, 0).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
+    let mine: Vec<&Task> = tasks.iter().filter(|t| n.tasks.contains(&t.id)).collect();
+    let tokens: u64 = mine.iter().map(|t| t.usage.input + t.usage.output + t.usage.cache_read + t.usage.cache_write).sum();
+    let work: u64 = mine.iter().map(|t| t.active_ms).sum();
+    let mut out = format!(
+        "# Informe de la noche · {}\n\nDe {} a {} · Terminó porque {why}.\n\nCoste (equivalente API): {} · {} tokens · {} de trabajo de agentes\n",
+        Local::now().format("%d/%m/%Y"),
+        fmt(n.started_at),
+        fmt(now()),
+        money(spent),
+        tokens,
+        fmt_ms(work),
+    );
+    let section = |out: &mut String, title: &str, list: Vec<&&Task>, detail: &dyn Fn(&Task) -> String| {
+        if list.is_empty() {
+            return;
+        }
+        out.push_str(&format!("\n## {title} ({})\n\n", list.len()));
+        for t in list {
+            out.push_str(&format!("- **{}** · {}\n", t.title, detail(t)));
+        }
+    };
+    let cost = |t: &Task| format!("{} · {}", money(t.usage.cost), fmt_ms(t.active_ms));
+    section(&mut out, "Integradas", mine.iter().filter(|t| t.status == Status::Landed).collect(), &cost);
+    section(&mut out, "Esperan tu revisión", mine.iter().filter(|t| t.status == Status::Review).collect(), &|t: &Task| t.review_reason.clone());
+    section(&mut out, "Te esperan", mine.iter().filter(|t| t.status == Status::Waiting).collect(), &|t: &Task| t.note.clone());
+    section(&mut out, "Fallidas", mine.iter().filter(|t| t.status == Status::Failed).collect(), &|t: &Task| t.note.clone());
+    section(
+        &mut out,
+        "Sin terminar",
+        mine.iter().filter(|t| matches!(t.status, Status::Pending | Status::Running | Status::Delivered | Status::Landing)).collect(),
+        &|t: &Task| t.note.clone(),
+    );
+    out.push_str("\n## Objetivos\n\n");
+    for (k, o) in n.objectives.iter().enumerate() {
+        let mark = if k < n.planned { "repartido" } else { "no se llegó a empezar" };
+        out.push_str(&format!("{}. {o} ({mark})\n", k + 1));
+    }
+    out
+}
+
+/// Appends to the shared memory the lines an agent added to its own copy.
+fn merge_memory(project: &Path, wt: &Path) {
+    let Ok(mine) = fs::read_to_string(wt.join(".colmena/memory.md")) else { return };
+    let shared_path = memory_path(project);
+    let shared = fs::read_to_string(&shared_path).unwrap_or_default();
+    let known: std::collections::HashSet<&str> = shared.lines().map(str::trim).collect();
+    let new: Vec<&str> = mine
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !known.contains(l.trim()))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    let sep = if shared.ends_with('\n') || shared.is_empty() { "" } else { "\n" };
+    let _ = fs::write(&shared_path, format!("{shared}{sep}{}\n", new.join("\n")));
+}
+
+fn self_events(i: &Inner, id: &str) -> PathBuf {
+    i.project.as_deref().map(|p| run_dir(p).join(format!("{id}.events"))).unwrap_or_default()
+}
+
+pub fn last_project_file(app: &AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    let dir = app.path().app_config_dir().ok()?;
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("last_project"))
+}
+
+/// A merge stopped on conflicts only in files the project ignores (build caches that were
+/// committed by mistake and later untracked): drop them from git and finish the merge.
+fn resolve_ignored_conflicts(project: &Path, msg: &str) -> Result<()> {
+    let list = git(project, &["diff", "--name-only", "--diff-filter=U"])?;
+    let files: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if files.is_empty() {
+        bail!("sin conflictos que resolver");
+    }
+    for f in &files {
+        let ignored = Command::new("git")
+            .args(["check-ignore", "-q", "--no-index", "--", f])
+            .current_dir(project)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ignored {
+            bail!("conflicto real en {f}");
+        }
+    }
+    let mut args = vec!["rm", "-q", "--cached", "--ignore-unmatch", "--"];
+    args.extend(files.iter().copied());
+    git(project, &args)?;
+    git(project, &["commit", "-q", "--no-verify", "--no-edit", "-m", msg])?;
+    Ok(())
+}
+
+/// Installed dependencies git does not track. Worktrees start without them, so agents
+/// could not build or read the libraries' types: each worktree links the project's.
+const SHARED_DIRS: &[&str] = &["node_modules", ".venv"];
+
+fn link_shared_dirs(project: &Path, wt: &Path) {
+    for d in SHARED_DIRS {
+        let src = project.join(d);
+        let dst = wt.join(d);
+        if src.is_dir() && fs::symlink_metadata(&dst).is_err() {
+            if let Err(err) = std::os::unix::fs::symlink(&src, &dst) {
+                eprintln!("colmena: no se pudo enlazar {d} en {}: {err}", wt.display());
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PlannedTask {
+    #[serde(default)]
+    id: String,
+    title: String,
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    deps: Vec<String>,
+    #[serde(default)]
+    difficulty: String,
+}
+
+/// A desktop notification, if notify-send is there.
+fn notify(title: &str, body: &str) {
+    let _ = Command::new("notify-send").args(["-a", "Colmena", title, body]).spawn();
+}
+
+fn short(s: &str, n: usize) -> String {
+    let s = s.trim().lines().next().unwrap_or("");
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+fn final_review_prompt(objective: &str, titles: &str, check: &str) -> String {
+    let check = if check.trim().is_empty() {
+        "la compilación y los tests que tenga el proyecto".to_string()
+    } else {
+        format!("la comprobación del proyecto ({check}) y los tests que haya")
+    };
+    format!(
+        "Eres el revisor final. Varios agentes distintos han hecho por separado, cada uno en su rama, las tareas de este objetivo, \
+y ya está todo integrado en tu copia:\n\nOBJETIVO: {objective}\n\nTareas:\n{titles}\n\n\
+Revisa el proyecto entero y corrige los errores que encuentres:\n\
+1. Ejecuta {check} y arregla lo que falle.\n\
+2. Busca fallos de integración entre las partes: contratos, tipos, imports, nombres de canales o eventos, rutas de archivos, \
+cosas que una parte llama y otra no implementa.\n\
+3. Busca bugs claros, stubs o TODO que se quedaron sin hacer y partes del objetivo que falten.\n\
+4. Colmena instala el proyecto al terminar ejecutando ./instalar.sh. Si el proyecto es algo que se usa (una app, \
+una herramienta de terminal, una web local), asegúrate de que en la raíz hay un instalar.sh que lo compila y lo deja \
+instalado para este usuario, sin sudo y sin preguntar nada, y que se puede ejecutar varias veces: por ejemplo, para \
+una app de escritorio, el ejecutable en ~/.local/bin y su lanzador .desktop con icono en ~/.local/share/applications. \
+Si ya existe, compruébalo y corrígelo. Si el proyecto no es algo que se instale (una librería), no lo crees.\n\
+No reescribas lo que funciona ni cambies el estilo: solo corrige errores. No preguntes, decide tú. \
+Al terminar, haz commit de las correcciones en esta rama, con un mensaje que resuma qué arreglaste. \
+Si no encuentras nada que corregir, no cambies nada y termina."
+    )
+}
+
+/// Maps whatever the planner wrote to "easy", "medium" or "hard" ("" if unknown).
+/// Instructions for the always-open orchestrator chat.
+fn chat_prompt() -> String {
+    "Eres el ORQUESTADOR de Colmena para este proyecto, en una conversación permanente con el usuario (habla español). \
+Trabajas en la copia principal del proyecto (su rama principal) mientras otros agentes trabajan en paralelo, cada uno en su \
+rama y su git worktree dentro de .colmena/worktrees/ (no toques esas carpetas).\n\n\
+Cómo repartir el trabajo:\n\
+- Cambios PEQUEÑOS y concretos (un ajuste, un valor, un texto, un bug localizado, una pregunta sobre el código): hazlos tú \
+directamente aquí. En cuanto termines, haz commit SOLO de los archivos que cambiaste (git add <archivos> && git commit -m \
+\"...\" en español). Nunca dejes cambios sin commit: Colmena no puede integrar las entregas del equipo mientras la copia \
+principal tenga cambios pendientes, y mientras respondes un mensaje espera a que termines.\n\
+- Trabajo GRANDE (una funcionalidad nueva, varias partes, muchos archivos, algo que tarda): no lo hagas tú; mándalo al \
+equipo escribiendo un archivo JSON nuevo en .colmena/inbox/ (por ejemplo .colmena/inbox/<algo-unico>.json). Colmena lo \
+recoge en un segundo. Dos formas:\n\
+  {\"objetivo\": \"descripción completa y concreta\"}  → el planificador lo divide en tareas para varios agentes.\n\
+  {\"tarea\": {\"titulo\": \"...\", \"instrucciones\": \"prompt completo y autosuficiente\", \"archivos\": [\"ruta/\"], \"agente\": \"claude|opencode|kilo|local\"}}  → una sola tarea (agente opcional).\n\
+  Los agentes no ven esta conversación: escribe instrucciones que se entiendan solas. Si dudas entre hacerlo tú o \
+repartirlo, pregunta al usuario.\n\n\
+Para saber cómo va el equipo lee .colmena/board.json (tareas, estado, notas) y el log en .colmena/run/<id>.log. La memoria \
+compartida del equipo está en .colmena/memory.md: léela y apunta ahí las decisiones y convenciones importantes.\n\
+No hagas push, ni pull requests, ni tags, ni despliegues. No modifiques .colmena/board.json a mano."
+        .to_string()
+}
+
+fn normalize_difficulty(d: &str) -> &'static str {
+    match d.trim().to_lowercase().as_str() {
+        "easy" | "facil" | "fácil" | "baja" | "low" | "simple" => "easy",
+        "medium" | "media" | "medio" | "normal" | "moderate" => "medium",
+        "hard" | "dificil" | "difícil" | "alta" | "high" | "complex" => "hard",
+        _ => "",
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Plan {
+    tasks: Vec<PlannedTask>,
+}
+
+fn run_planner(project: &Path, objective: &str, agent: &str, settings: &Settings, max: usize) -> Result<Vec<PlannedTask>> {
+    let memory = fs::read_to_string(memory_path(project)).unwrap_or_default();
+    let prompt = format!(
+        "Eres el orquestador de un equipo de agentes de programación que trabajan en paralelo, cada uno en su propia \
+rama git y su propia copia del repositorio. Explora el repositorio lo justo para entenderlo (no modifiques nada) y \
+divide el objetivo en entre 1 y {max} tareas concretas.\n\n\
+OBJETIVO: {objective}\n\n\
+Memoria compartida del equipo:\n{memory}\n\n\
+Reglas para las tareas:\n\
+- Cada tarea la hace un agente solo, sin hablar con los demás: el campo prompt debe ser autosuficiente y detallado.\n\
+- Indica en files las rutas (relativas a la raíz) que tocará cada tarea. Dos tareas que tocan el mismo archivo no \
+pueden ir a la vez: júntalas o haz que una dependa de la otra.\n\
+- Usa deps (ids de otras tareas) solo cuando una tarea necesite el resultado de otra.\n\
+- Prefiere tareas que se puedan hacer en paralelo.\n\
+- Pon a cada tarea una dificultad, porque decide qué agente la hace: \
+\"easy\" para cambios mecánicos y bien acotados (tests, documentación, textos, traducciones, renombrar, retoques de estilo); \
+\"medium\" para trabajo concreto pero con algo de lógica (un componente, un endpoint, adaptar algo que ya existe); \
+\"hard\" para lo que exige criterio (arquitectura, bugs difíciles, cambios en muchos archivos, seguridad, concurrencia, \
+o cualquier cosa ambigua). Si dudas, sube un nivel.\n\n\
+Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
+{{\"tasks\":[{{\"id\":\"t1\",\"title\":\"título corto\",\"prompt\":\"instrucciones detalladas\",\"files\":[\"src/a.ts\"],\"deps\":[],\"difficulty\":\"medium\"}}]}}"
+    );
+    let output = match crate::agents::run_cmd(agent, settings, false) {
+        Some(cmd) => Command::new(cmd.prog)
+            .args(&cmd.args)
+            .arg(&prompt)
+            .envs(cmd.env)
+            .current_dir(project)
+            .stdin(Stdio::null())
+            .output()
+            .with_context(|| format!("no se pudo lanzar {}", cmd.prog))?,
+        None => {
+            let mut child = Command::new("claude")
+                .args(["-p", "--output-format", "text", "--allowedTools", "Read,Glob,Grep,LS"])
+                .current_dir(project)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("no se pudo lanzar claude")?;
+            child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
+            child.wait_with_output()?
+        }
+    };
+    let text = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+    if !output.status.success() && text.trim().is_empty() {
+        bail!("{}", tail(String::from_utf8_lossy(&output.stderr).trim(), 600));
+    }
+    // The answer is the last {"tasks": ...} object; earlier output may hold other braces.
+    let plan: Plan = text
+        .rmatch_indices("\"tasks\"")
+        .filter_map(|(at, _)| text[..at].rfind('{'))
+        .find_map(|start| {
+            serde_json::Deserializer::from_str(&text[start..]).into_iter::<Plan>().next()?.ok()
+        })
+        .ok_or_else(|| anyhow!("la respuesta no contiene un plan válido: {}", tail(&text, 400)))?;
+    if plan.tasks.is_empty() {
+        bail!("el plan no tiene tareas");
+    }
+    Ok(plan.tasks)
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    #[test]
+    fn chat_prompt_explains_the_inbox() {
+        let p = chat_prompt();
+        assert!(p.contains(".colmena/inbox/"));
+        assert!(p.contains(r#"{"objetivo": "#));
+        assert!(p.contains(r#""archivos": ["ruta/"], "agente": "claude|opencode|kilo|local"}}"#));
+        assert!(!p.contains('\\'));
+    }
+
+    #[test]
+    fn difficulty_is_normalized() {
+        assert_eq!(normalize_difficulty("Easy"), "easy");
+        assert_eq!(normalize_difficulty(" difícil "), "hard");
+        assert_eq!(normalize_difficulty("media"), "medium");
+        assert_eq!(normalize_difficulty("¿?"), "");
+    }
+
+    #[test]
+    fn settings_route_by_difficulty() {
+        let mut s = Settings::default();
+        assert_eq!(s.agent_for("easy").as_deref(), Some("opencode"));
+        assert_eq!(s.agent_for("medium").as_deref(), Some("opencode"));
+        assert_eq!(s.agent_for("hard").as_deref(), Some("claude"));
+        assert_eq!(s.agent_for(""), None);
+        s.auto_assign = false;
+        assert_eq!(s.agent_for("hard"), None);
+    }
+
+    #[test]
+    fn final_review_prompt_names_the_check() {
+        let p = final_review_prompt("Hacer un navegador", "- A\n- B", "npm run check");
+        assert!(p.contains("npm run check") && p.contains("- B") && p.contains("Hacer un navegador"));
+        assert!(final_review_prompt("x", "", "").contains("compilación y los tests"));
+        assert_eq!(short("abcdef", 3), "abc…");
+        assert_eq!(short("línea uno\nlínea dos", 60), "línea uno");
+    }
+
+    #[test]
+    fn old_boards_get_routing_defaults() {
+        let b: Board = serde_json::from_str(
+            r#"{"settings":{"max_agents":2,"default_agent":"claude","check_cmd":"","permission_mode":"default","max_attempts":3},
+                "tasks":[{"id":"t1","title":"x","prompt":"x","agent":"claude","status":"pending"}]}"#,
+        )
+        .unwrap();
+        assert!(b.settings.auto_assign);
+        assert_eq!(b.tasks[0].difficulty, "");
+        assert!(!b.tasks[0].handoff);
+        assert!(!b.tasks[0].final_review);
+        assert!(b.settings.final_review);
+    }
+}

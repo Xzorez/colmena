@@ -152,17 +152,29 @@ pub struct Settings {
 
 impl Settings {
     /// The agent for a difficulty, or None when automatic assignment is off or the difficulty is unknown.
+    #[cfg(test)]
     pub fn agent_for(&self, difficulty: &str) -> Option<String> {
+        self.agents_for(difficulty).into_iter().next()
+    }
+
+    /// The agents chosen for a difficulty: one, or several ("claude,codex") to share its tasks.
+    pub fn agents_for(&self, difficulty: &str) -> Vec<String> {
         if !self.auto_assign {
-            return None;
+            return vec![];
         }
         let a = match difficulty {
             "easy" => &self.agent_easy,
             "medium" => &self.agent_medium,
             "hard" => &self.agent_hard,
-            _ => return None,
+            _ => return vec![],
         };
-        (!a.is_empty()).then(|| a.clone())
+        let mut out: Vec<String> = vec![];
+        for x in a.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+            if !out.iter().any(|o| o == x) {
+                out.push(x.to_string());
+            }
+        }
+        out
     }
 }
 

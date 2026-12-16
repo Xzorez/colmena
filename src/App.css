@@ -412,3 +412,6 @@ header .tabs button.on { background: var(--selected-fill); color: var(--accent);
 .compare-tag { position: absolute; top: 6px; padding: 1px 6px; border-radius: 4px; background: #000a; color: #fff; font-size: 11px; }
 .compare-tag.left { left: 6px; } .compare-tag.right { right: 6px; }
 .compare input[type="range"] { width: 100%; }
+.agent-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.agent-picks button { padding: 2px 8px; font-size: 12px; color: var(--fg-dim); }
+.agent-picks button.on { color: var(--accent); border-color: var(--accent); background: var(--selected-fill); }

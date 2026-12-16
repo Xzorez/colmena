@@ -315,6 +315,24 @@ export default function App() {
 
 type Run = (p: Promise<unknown>) => void;
 
+/** Several agents for one difficulty, stored as "claude,codex". At least one stays chosen. */
+function AgentPicks({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
+  const chosen = (value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const toggle = (id: string) => {
+    const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    if (next.length) onChange(next.join(","));
+  };
+  return (
+    <div className="agent-picks">
+      {options.map(([id, name]) => (
+        <button key={id} type="button" className={chosen.includes(id) ? "on" : ""} title={name} onClick={() => toggle(id)}>
+          {name.split(" — ")[0].split(" · ")[0]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ChatPanel({ snap, run, onHide }: { snap: Snapshot; run: Run; onHide: () => void }) {
   const live = snap.live.includes(CHAT);
   const [confirm, setConfirm] = useState(false);
@@ -643,12 +661,13 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
                 <span>
                   {name} <small>{hint}</small>
                 </span>
-                <Dropdown value={s[k]} options={agentOptions} onChange={(v) => set(k, v)} />
+                <AgentPicks value={s[k]} options={agentOptions} onChange={(v) => set(k, v)} />
               </label>
             ))}
             <small>
-              El orquestador puntúa cada tarea al repartir un objetivo. Si el agente elegido no está disponible, la tarea va al agente
-              que planifica. Puedes cambiar el agente de cualquier tarea pendiente desde su tarjeta.
+              El orquestador puntúa cada tarea al repartir un objetivo. Si marcas varios agentes en una dificultad, se reparten sus
+              tareas: cada una va al que tenga menos trabajo. Si ninguno está disponible, la tarea va al agente que planifica. Puedes
+              cambiar el agente de cualquier tarea pendiente desde su tarjeta.
             </small>
           </div>
         )}

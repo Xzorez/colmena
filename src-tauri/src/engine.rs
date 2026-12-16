@@ -560,18 +560,29 @@ impl Engine {
                     let mut map: HashMap<String, String> = HashMap::new();
                     let mut ids = vec![];
                     let mut unavailable = vec![];
+                    // Open tasks per agent: with several agents for a difficulty, each new task goes to the
+                    // one with the least work, so they share it.
+                    let (mut load, out): (HashMap<String, usize>, Vec<String>) = {
+                        let i = e.lock();
+                        let mut load = HashMap::new();
+                        for t in i.board.tasks.iter().filter(|t| matches!(t.status, Status::Pending | Status::Running | Status::Waiting)) {
+                            *load.entry(t.agent.clone()).or_insert(0) += 1;
+                        }
+                        let out = i.board.agent_out.iter().filter(|(_, until)| **until > now()).map(|(a, _)| a.clone()).collect();
+                        (load, out)
+                    };
                     for t in &tasks {
                         let difficulty = normalize_difficulty(&t.difficulty);
-                        let chosen = match model.agent_for(difficulty) {
-                            Some(a) if ready.contains(&a.as_str()) => a,
-                            Some(a) => {
-                                if !unavailable.contains(&a) {
-                                    unavailable.push(a);
-                                }
-                                agent.clone()
+                        let wanted = model.agents_for(difficulty);
+                        let usable: Vec<&String> =
+                            wanted.iter().filter(|a| ready.contains(&a.as_str()) && !out.contains(a)).collect();
+                        for a in wanted.iter().filter(|a| !ready.contains(&a.as_str())) {
+                            if !unavailable.contains(a) {
+                                unavailable.push(a.clone());
                             }
-                            None => agent.clone(),
-                        };
+                        }
+                        let chosen = pick_least_loaded(&usable, &load).unwrap_or_else(|| agent.clone());
+                        *load.entry(chosen.clone()).or_insert(0) += 1;
                         let id = e
                             .add_task(t.title.clone(), t.prompt.clone(), t.files.clone(), vec![], Some(chosen))
                             .unwrap_or_default();
@@ -2653,6 +2664,11 @@ pub struct AssetJob {
     pub tag: Option<String>,
 }
 
+/// The agent with the fewest open tasks (the first one listed on a tie).
+fn pick_least_loaded(agents: &[&String], load: &HashMap<String, usize>) -> Option<String> {
+    agents.iter().min_by_key(|a| load.get(a.as_str()).copied().unwrap_or(0)).map(|a| a.to_string())
+}
+
 /// What the balance-testing agent has to do.
 fn balance_prompt(godot: bool, when: &str) -> String {
     let run = if godot {
@@ -2704,6 +2720,25 @@ mod routing_tests {
         assert!(p.contains("godot --headless --path . -s tests/bot/bot_balance.gd"));
         assert!(p.contains("Balance 16/12 20:00") && p.contains("colmena-pizarra montar") && p.contains("NO toques"));
         assert!(!super::balance_prompt(false, "x").contains("godot"));
+    }
+
+    #[test]
+    fn several_agents_share_a_difficulty() {
+        let mut s = crate::model::Settings::default();
+        s.agent_hard = "claude, codex,claude".into();
+        assert_eq!(s.agents_for("hard"), vec!["claude".to_string(), "codex".to_string()]);
+        assert_eq!(s.agent_for("hard").as_deref(), Some("claude"));
+        let (c, x) = ("claude".to_string(), "codex".to_string());
+        let mut load = std::collections::HashMap::new();
+        let mut picks = vec![];
+        for _ in 0..4 {
+            let p = super::pick_least_loaded(&[&c, &x], &load).unwrap();
+            *load.entry(p.clone()).or_insert(0) += 1;
+            picks.push(p);
+        }
+        assert_eq!(picks, ["claude", "codex", "claude", "codex"]);
+        load.insert("claude".into(), 5);
+        assert_eq!(super::pick_least_loaded(&[&c, &x], &load).as_deref(), Some("codex"));
     }
 
     #[test]

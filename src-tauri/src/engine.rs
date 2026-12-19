@@ -183,6 +183,14 @@ fn memory_path(project: &Path) -> PathBuf {
 fn norm(p: &str) -> &str {
     p.trim().trim_start_matches("./").trim_end_matches('/')
 }
+/// Paths that never make two tasks clash, so they must not hold tasks back: everything in
+/// .colmena/ (memory.md is merged by Colmena, the whiteboard through colmena-pizarra) and docs/
+/// (each task writes its own doc and screenshots; a rare clash is caught when landing).
+/// Planners list them in nearly every task, which used to run whole objectives one by one.
+fn never_locks(p: &str) -> bool {
+    p == ".colmena" || p.starts_with(".colmena/") || p == "docs" || p.starts_with("docs/")
+}
+
 fn overlaps(a: &[String], b: &[String]) -> bool {
     a.iter().any(|x| {
         let x = norm(x);
@@ -190,6 +198,8 @@ fn overlaps(a: &[String], b: &[String]) -> bool {
             let y = norm(y);
             !x.is_empty()
                 && !y.is_empty()
+                && !never_locks(x)
+                && !never_locks(y)
                 && (x == y || x.starts_with(&format!("{y}/")) || y.starts_with(&format!("{x}/")))
         })
     })
@@ -2609,6 +2619,8 @@ Reglas para las tareas:\n\
 - Cada tarea la hace un agente solo, sin hablar con los demás: el campo prompt debe ser autosuficiente y detallado.\n\
 - Indica en files las rutas (relativas a la raíz) que tocará cada tarea. Dos tareas que tocan el mismo archivo no \
 pueden ir a la vez: júntalas o haz que una dependa de la otra.\n\
+- No pongas en files .colmena/ (la memoria la fusiona Colmena) ni docs/: no bloquean. Si varias tareas dejan \
+capturas o documentos, que cada una use su propio archivo o subcarpeta (p. ej. docs/<hito>/capturas/<tarea>/).\n\
 - Usa deps (ids de otras tareas) solo cuando una tarea necesite el resultado de otra.\n\
 - Prefiere tareas que se puedan hacer en paralelo.\n\
 - Pon a cada tarea una dificultad, porque decide qué agente la hace: \
@@ -2718,6 +2730,13 @@ fn desktop_body(news: &[String]) -> String {
 #[cfg(test)]
 mod routing_tests {
     use super::*;
+
+    #[test]
+    fn shared_paths_do_not_lock() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!overlaps(&v(&["a.gd", ".colmena/memory.md", "docs/h7/capturas/"]), &v(&["b.gd", ".colmena/memory.md", "docs/h7/capturas/"])));
+        assert!(overlaps(&v(&["scripts/ui/", ".colmena/memory.md"]), &v(&["scripts/ui/hud.gd"])));
+    }
 
     #[test]
     fn balance_prompt_runs_the_game_headless_and_reports() {

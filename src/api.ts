@@ -111,6 +111,20 @@ export interface Snapshot {
   assets_running: number;
 }
 
+/** A generation in progress, from .colmena/assets/progreso (colmena-asset writes it). */
+export interface AssetJob {
+  pid: number;
+  tipo: "imagen" | "3d";
+  ruta: string;
+  prompt: string;
+  tarea: string;
+  inicio: number;
+  fase: string;
+  pct: number;
+  estado: "trabajando" | "cola";
+  restante: number | null;
+}
+
 export interface Asset {
   id: string;
   tipo: "imagen" | "3d" | "captura";
@@ -161,6 +175,7 @@ export const api = {
   ollamaModels: () => invoke<string[]>("ollama_models"),
   play: () => invoke("play"),
   assetsList: () => invoke<Asset[]>("assets_list"),
+  assetJobs: () => invoke<AssetJob[]>("asset_jobs"),
   pizarraRead: () => invoke<string>("pizarra_read"),
   pizarraWrite: (json: string) => invoke("pizarra_write", { json }),
   pizarraImage: (data: string) => invoke<string>("pizarra_image", { data }),

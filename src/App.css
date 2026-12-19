@@ -381,6 +381,8 @@ td .dot { display: inline-block; margin-right: 5px; }
 .asset-thumb { aspect-ratio: 1; display: grid; place-items: center; cursor: zoom-in; border-radius: var(--radius);
   background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 8%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; overflow: hidden; }
 .asset-thumb.wide { aspect-ratio: 4 / 1; }
+.asset-grid.models { grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); }
+.asset-thumb.model { cursor: grab; }
 .asset-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .asset-meta { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .asset-meta code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -427,3 +429,19 @@ header .tabs button.on { background: var(--selected-fill); color: var(--accent);
 .visor3d-info { position: absolute; bottom: 8px; left: 8px; background: #0009; padding: 2px 8px; }
 .model-big { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.8); display: grid; place-items: center; }
 .model-big .panel { width: min(1100px, 92vw); height: min(800px, 88vh); display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 10px; }
+
+/* ------------------------------------------------------------------- generations in progress */
+.jobs-pill { display: inline-grid; grid-template-columns: auto auto; column-gap: 6px; align-items: center; color: var(--accent); }
+.jobs-pill .job-bar { grid-column: 1 / -1; margin-top: 2px; }
+.spinner { width: 8px; height: 8px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.job-bar { height: 3px; background: var(--selection); overflow: hidden; width: 100%; }
+.job-bar > div { height: 100%; background: var(--accent); transition: width 1.5s linear; }
+.job-bar.queued > div { background: var(--muted); }
+.jobs { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.job { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.job .job-bar { flex-basis: 100%; }
+.job-phase { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.card-jobs { display: grid; gap: 4px; margin-top: 4px; }
+.seg .count { color: var(--muted); margin-left: 4px; font-size: 0.85em; }
+.assets .seg button { white-space: nowrap; }

@@ -2164,6 +2164,10 @@ Colmena no usará {name} durante {hours} h.",
         Ok(crate::assets::list(&self.lock().dir()?))
     }
 
+    pub fn asset_jobs(&self) -> Result<Vec<serde_json::Value>> {
+        Ok(crate::assets::jobs(&self.lock().dir()?))
+    }
+
     pub fn asset_style(&self) -> Result<String> {
         Ok(crate::assets::style(&self.lock().dir()?))
     }

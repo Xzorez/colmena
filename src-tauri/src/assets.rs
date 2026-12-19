@@ -119,6 +119,31 @@ pub fn list(project: &Path) -> Vec<serde_json::Value> {
     out
 }
 
+/// Generations in progress, written by colmena-asset into progreso/ (from any agent or the gallery),
+/// oldest first. Files of processes that no longer exist are left-overs of a crash: removed.
+pub fn jobs(project: &Path) -> Vec<serde_json::Value> {
+    let dir = gallery(project).join("progreso");
+    let Ok(entries) = fs::read_dir(&dir) else { return vec![] };
+    let mut out = vec![];
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(job) = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+            continue;
+        };
+        let alive = job["pid"].as_u64().is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
+        if !alive {
+            let _ = fs::remove_file(&path);
+            continue;
+        }
+        out.push(job);
+    }
+    out.sort_by_key(|j| j["inicio"].as_i64().unwrap_or(0));
+    out
+}
+
 /// A gallery file as a data URL, to show it in the window.
 pub fn data_url(project: &Path, name: &str) -> Result<String> {
     file_url(&gallery(project), name)

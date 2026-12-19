@@ -11,6 +11,7 @@ Todo se dibuja con el estilo común del proyecto (colmena-asset estilo "…"), p
 Lo generado se apunta en la galería del proyecto (.colmena/assets) para verlo en Colmena.
 """
 import argparse
+import atexit
 import datetime
 import json
 import os
@@ -124,8 +125,142 @@ def ejecutar(grafo):
                             if isinstance(f, dict) and "filename" in f:
                                 archivos.append(COMFY_DIR / f.get("type", "output") / f.get("subfolder", "") / f["filename"])
             aviso(f"Hecho en {time.time() - inicio:.0f} s")
+            PROGRESO.cerrar_etapa()
             return archivos
+        delante = posicion_en_cola(pid)
+        if delante is None:
+            PROGRESO.avanzar()
+        else:
+            PROGRESO.en_cola(delante)
         time.sleep(1)
+
+
+# ------------------------------------------------------------------ progreso
+
+TIEMPOS = ESTADO.parent / "tiempos.json"
+# Seconds each step took before (learned per machine; these are only the first guesses).
+TIEMPOS_INICIALES = {"imagen-calidad": 40.0, "imagen-rapida": 20.0, "3d": 150.0}
+
+
+def tiempo_esperado(clave):
+    try:
+        return float(json.loads(TIEMPOS.read_text()).get(clave, TIEMPOS_INICIALES.get(clave, 60.0)))
+    except (OSError, ValueError):
+        return TIEMPOS_INICIALES.get(clave, 60.0)
+
+
+def aprender_tiempo(clave, segundos):
+    """Media móvil: cada generación afina la estimación de la siguiente."""
+    try:
+        datos = json.loads(TIEMPOS.read_text())
+    except (OSError, ValueError):
+        datos = {}
+    previo = float(datos.get(clave, TIEMPOS_INICIALES.get(clave, segundos)))
+    datos[clave] = round(previo * 0.6 + segundos * 0.4, 1)
+    try:
+        TIEMPOS.parent.mkdir(parents=True, exist_ok=True)
+        TIEMPOS.write_text(json.dumps(datos))
+    except OSError:
+        pass
+
+
+class Progreso:
+    """Deja en .colmena/assets/progreso/<id>.json qué se está generando y cómo va, para que Colmena lo
+    enseñe. El porcentaje es una estimación por tiempo (ComfyUI no da un total fiable); se borra al
+    terminar, y Colmena ignora los de procesos que ya no existen."""
+
+    def __init__(self):
+        self.ruta = None
+        self.datos = {}
+        self.etapa = None  # (clave de tiempo, % al empezar, % al acabar, texto)
+        self.reloj = None  # cuándo empezó a trabajar ComfyUI en la etapa (None: en cola)
+
+    def empezar(self, tipo, destino, descripcion):
+        principal, raiz = proyecto()
+        if not principal:
+            return
+        carpeta = principal / ".colmena/assets/progreso"
+        try:
+            carpeta.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+        self.ruta = carpeta / f"{os.getpid()}-{uuid.uuid4().hex[:6]}.json"
+        ruta = ""
+        if destino:
+            try:
+                ruta = str(Path(destino).resolve().relative_to(raiz.resolve()))
+            except ValueError:
+                ruta = ""
+        self.datos = {"pid": os.getpid(), "tipo": tipo, "ruta": ruta, "prompt": descripcion or "",
+                      "tarea": os.environ.get("COLMENA_TASK", ""), "inicio": int(time.time()),
+                      "fase": "Preparando…", "pct": 0, "estado": "trabajando", "restante": None}
+        atexit.register(self.terminar)
+        self.escribir()
+
+    def fase(self, clave, desde, hasta, texto):
+        self.etapa = (clave, desde, hasta, texto)
+        self.reloj = None
+        self.datos.update(fase=texto, pct=desde)
+        self.escribir()
+
+    def en_cola(self, delante):
+        self.reloj = None
+        self.datos.update(estado="cola", fase=f"Esperando turno en ComfyUI ({delante} delante)" if delante else "Esperando turno en ComfyUI")
+        self.escribir()
+
+    def avanzar(self):
+        if not self.etapa:
+            return
+        clave, desde, hasta, texto = self.etapa
+        if self.reloj is None:
+            self.reloj = time.time()
+        esperado = max(tiempo_esperado(clave), 1.0)
+        hecho = time.time() - self.reloj
+        frac = min(hecho / esperado, 0.97)
+        self.datos.update(estado="trabajando", fase=texto, pct=round(desde + (hasta - desde) * frac),
+                          restante=max(0, round(esperado - hecho)))
+        self.escribir()
+
+    def cerrar_etapa(self):
+        """Fin de una etapa: aprende cuánto tardó de verdad."""
+        if self.etapa and self.reloj is not None:
+            aprender_tiempo(self.etapa[0], time.time() - self.reloj)
+            self.datos["pct"] = self.etapa[2]
+            self.escribir()
+
+    def escribir(self):
+        if not self.ruta:
+            return
+        self.datos["actualizado"] = int(time.time())
+        try:
+            tmp = self.ruta.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.datos, ensure_ascii=False))
+            tmp.replace(self.ruta)
+        except OSError:
+            pass
+
+    def terminar(self):
+        if self.ruta:
+            self.ruta.unlink(missing_ok=True)
+            self.ruta = None
+
+
+PROGRESO = Progreso()
+
+
+def posicion_en_cola(pid):
+    """None si ComfyUI ya está con este trabajo (o no se sabe); si no, cuántos trabajos hay delante."""
+    try:
+        cola = json.load(urllib.request.urlopen(URL + "/queue", timeout=3))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    if any(len(t) > 1 and t[1] == pid for t in cola.get("queue_running", [])):
+        return None
+    pendientes = sorted(cola.get("queue_pending", []), key=lambda t: t[0])
+    for n, t in enumerate(pendientes):
+        if len(t) > 1 and t[1] == pid:
+            return n + len(cola.get("queue_running", []))
+    return None
 
 
 # ------------------------------------------------------------------ grafos
@@ -327,8 +462,9 @@ def tamano(texto):
         sys.exit(f"Tamaño no válido: {texto} (usa por ejemplo 512x512, entre 16 y 2048)")
 
 
-def generar_imagen(prompt, destino: Path, ancho, alto, transparente, calidad, refs, semilla):
+def generar_imagen(prompt, destino: Path, ancho, alto, transparente, calidad, refs, semilla, etapa=(0, 100, "Dibujando la imagen")):
     texto = f"{RGBA_INICIO}{prompt}{RGBA_FIN}" if transparente else prompt
+    PROGRESO.fase("imagen-calidad" if calidad else "imagen-rapida", *etapa)
     asegurar_comfy()
     aviso(f"Generando imagen {ancho}x{alto}{' transparente' if transparente else ''} ({'calidad' if calidad else 'rápida'})…")
     preparar("imagen")
@@ -348,6 +484,7 @@ def cmd_imagen(a):
             sys.exit(f"No existe la referencia {r}")
     semilla = a.semilla if a.semilla is not None else random.randrange(2**32)
     out, solo = salida(a)
+    PROGRESO.empezar("imagen", None if solo else out, a.descripcion)
     destino = generar_imagen(con_estilo(a.descripcion, not a.sin_estilo), out, ancho, alto, a.transparente, a.calidad, refs, semilla)
     carpeta = apuntar("imagen", destino, a.descripcion, semilla, {"tam": f"{ancho}x{alto}", "transparente": a.transparente},
                       solo_galeria=solo, etiqueta=a.etiqueta)
@@ -407,6 +544,11 @@ def cmd_3d(a):
     if destino.suffix.lower() != ".glb":
         sys.exit("La salida del 3D tiene que ser un .glb")
     semilla = a.semilla if a.semilla is not None else random.randrange(2**31)
+    PROGRESO.empezar("3d", None if solo else destino, a.descripcion or "")
+    # Split of the bar between the concept drawing and the 3D conversion, from how long each took before.
+    t_img = 0.0 if a.imagen else tiempo_esperado("imagen-calidad" if a.calidad else "imagen-rapida")
+    t_3d = tiempo_esperado("3d")
+    corte = round(100 * t_img / (t_img + t_3d)) if t_img else 0
     if a.imagen:
         imagen = Path(a.imagen)
         if not imagen.is_file():
@@ -417,13 +559,15 @@ def cmd_3d(a):
         tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"colmena-asset-{uuid.uuid4().hex[:8]}"
         tmp.mkdir(parents=True, exist_ok=True)
         imagen = tmp / "concepto.png"
-        generar_imagen(con_estilo(a.descripcion, not a.sin_estilo) + "." + OBJETO_3D, imagen, 1024, 1024, True, a.calidad, [], semilla)
+        generar_imagen(con_estilo(a.descripcion, not a.sin_estilo) + "." + OBJETO_3D, imagen, 1024, 1024, True, a.calidad, [], semilla,
+                       (0, corte, "Dibujando el concepto"))
         prompt = a.descripcion
     else:
         sys.exit("Da una descripción o --imagen")
     asegurar_comfy()
     aviso(f"Convirtiendo a 3D con Pixal3D (~{a.caras} caras, textura {a.textura}px)… tarda unos minutos")
     preparar("3d")
+    PROGRESO.fase("3d", corte, 99, "Convirtiendo a 3D (malla y texturas)")
     archivos = ejecutar(grafo_3d(subir(imagen), semilla, a.caras, a.textura, a.detalle, "colmena/3d"))
     glb = [f for f in archivos if f.suffix.lower() == ".glb"]
     vista = next((f for f in archivos if f.suffix.lower() == ".png"), None)

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { api, Asset, Snapshot } from "./api";
+import { api, Asset, AssetJob, Snapshot } from "./api";
+import { JobsList } from "./Generaciones";
 
 const Visor3D = lazy(() => import("./Visor3D"));
 
@@ -196,7 +197,17 @@ export function batchJobs(text: string, folder: string, ext: string): { prompt: 
     });
 }
 
-export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: Promise<unknown>) => void; onClose: () => void }) {
+export function AssetsModal({
+  snap,
+  jobs: generating,
+  run,
+  onClose,
+}: {
+  snap: Snapshot;
+  jobs: AssetJob[];
+  run: (p: Promise<unknown>) => void;
+  onClose: () => void;
+}) {
   const [list, setList] = useState<Asset[]>([]);
   const [kind, setKind] = useState<"imagen" | "3d">("imagen");
   const [prompt, setPrompt] = useState("");
@@ -209,7 +220,13 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
   const [ref, setRef] = useState("");
   const [big, setBig] = useState<string | null>(null);
   const [model, setModel] = useState<Asset | null>(null);
-  const [tab, setTab] = useState<"assets" | "capturas">("assets");
+  const [tab, setTabState] = useState<"imagen" | "3d" | "capturas">("imagen");
+  // The generator form follows the tab: on «Modelos 3D» it makes models.
+  const setTab = (t: "imagen" | "3d" | "capturas") => {
+    setTabState(t);
+    if (t !== "capturas") setKind(t);
+  };
+  const count = (tipo: Asset["tipo"]) => list.filter((a) => a.tipo === tipo).length;
   const [batch, setBatch] = useState(false);
   const [style, setStyle] = useState<string | null>(null);
   const [savedStyle, setSavedStyle] = useState("");
@@ -241,14 +258,18 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
         </h2>
         <div className="row">
           <div className="seg">
-            <button className={tab === "assets" ? "on" : ""} onClick={() => setTab("assets")}>
-              Assets
+            <button className={tab === "imagen" ? "on" : ""} onClick={() => setTab("imagen")}>
+              Imágenes <span className="count">{count("imagen")}</span>
+            </button>
+            <button className={tab === "3d" ? "on" : ""} onClick={() => setTab("3d")}>
+              Modelos 3D <span className="count">{count("3d")}</span>
             </button>
             <button className={tab === "capturas" ? "on" : ""} onClick={() => setTab("capturas")}>
-              Capturas del juego
+              Capturas del juego <span className="count">{count("captura")}</span>
             </button>
           </div>
         </div>
+        <JobsList jobs={generating} />
         {tab === "capturas" ? (
           <Captures list={list.filter((a) => a.tipo === "captura")} run={run} onOpen={setBig} />
         ) : (
@@ -275,10 +296,10 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
             </button>
           </div>
           <div className="seg">
-            <button className={kind === "imagen" ? "on" : ""} onClick={() => setKind("imagen")}>
+            <button className={kind === "imagen" ? "on" : ""} onClick={() => setTab("imagen")}>
               Imagen
             </button>
-            <button className={kind === "3d" ? "on" : ""} onClick={() => setKind("3d")}>
+            <button className={kind === "3d" ? "on" : ""} onClick={() => setTab("3d")}>
               Modelo 3D
             </button>
             <div className="spacer" />
@@ -363,9 +384,11 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
             </button>
           </div>
         </div>
-        <div className="asset-grid">
-          {list.filter((a) => a.tipo !== "captura").length === 0 && <p className="muted small">Todavía no hay nada generado en este proyecto.</p>}
-          {list.filter((a) => a.tipo !== "captura").map((a) => (
+        <div className={"asset-grid" + (tab === "3d" ? " models" : "")}>
+          {list.filter((a) => a.tipo === tab).length === 0 && (
+            <p className="muted small">{tab === "3d" ? "Todavía no hay modelos 3D en este proyecto." : "Todavía no hay imágenes en este proyecto."}</p>
+          )}
+          {list.filter((a) => a.tipo === tab).map((a) => (
             <div className="asset-card" key={a.id}>
               <Thumb a={a} onOpen={setBig} onModel={setModel} />
               <div className="asset-meta">

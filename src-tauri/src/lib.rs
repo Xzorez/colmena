@@ -203,6 +203,11 @@ fn asset_batch(engine: Eng, kind: String, jobs: Vec<engine::AssetJob>, opts: Vec
 }
 
 #[tauri::command]
+fn asset_jobs(engine: Eng) -> Result<Vec<serde_json::Value>, String> {
+    engine.asset_jobs().map_err(err)
+}
+
+#[tauri::command]
 fn asset_style(engine: Eng) -> Result<String, String> {
     engine.asset_style().map_err(err)
 }
@@ -360,6 +365,7 @@ pub fn run() {
             asset_batch,
             balance_test,
             asset_style,
+            asset_jobs,
             capture,
             pizarra_read,
             pizarra_write,

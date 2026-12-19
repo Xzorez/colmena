@@ -25,7 +25,15 @@ function Thumb({ a, onOpen }: { a: Asset; onOpen: (name: string) => void }) {
 function Big({ name, onClose }: { name: string; onClose: () => void }) {
   const url = useData(name);
   return (
-    <div className="asset-big" onClick={onClose}>
+    <div
+      className="asset-big"
+      onClick={(e) => {
+        // The viewer sits inside the gallery's backdrop: without this the click
+        // would bubble up and close the gallery too.
+        e.stopPropagation();
+        onClose();
+      }}
+    >
       {url && <img src={url} />}
     </div>
   );

@@ -4,10 +4,35 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
-/** Interactive view of a GLB given as a data URL: drag to turn, wheel to zoom. */
-export default function Visor3D({ url }: { url: string }) {
+type Vista = "frente" | "derecha" | "atras" | "izquierda" | "arriba" | "abajo" | "inicio";
+
+/** Where the camera goes for each preset, as a direction from the model's centre. */
+const DIRS: Record<Vista, [number, number, number]> = {
+  inicio: [1.6, 1.1, 1.9],
+  frente: [0, 0, 1],
+  derecha: [1, 0, 0],
+  atras: [0, 0, -1],
+  izquierda: [-1, 0, 0],
+  arriba: [0, 1, 0.0001],
+  abajo: [0, -1, 0.0001],
+};
+
+interface Ctl {
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  radius: number;
+  setWire: (on: boolean) => void;
+}
+
+/** Interactive view of a GLB given as a data URL: drag to turn, wheel to zoom, right-drag to pan.
+ *  With `menu`, a small toolbar adds preset views, auto-rotation and a wireframe toggle. */
+export default function Visor3D({ url, menu = false }: { url: string; menu?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
+  const ctl = useRef<Ctl | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [spin, setSpin] = useState(true);
+  const [wire, setWire] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
 
   useEffect(() => {
     const el = host.current!;
@@ -30,7 +55,10 @@ export default function Visor3D({ url }: { url: string }) {
     controls.enableDamping = true;
     controls.autoRotate = true;
     controls.autoRotateSpeed = 1.5;
-    controls.addEventListener("start", () => (controls.autoRotate = false));
+    controls.addEventListener("start", () => {
+      controls.autoRotate = false;
+      setSpin(false);
+    });
 
     const size = () => {
       const w = el.clientWidth || 1;
@@ -59,7 +87,26 @@ export default function Visor3D({ url }: { url: string }) {
         camera.far = radius * 50;
         camera.updateProjectionMatrix();
         controls.target.set(0, 0, 0);
+        controls.minDistance = radius * 0.3;
+        controls.maxDistance = radius * 8;
         controls.update();
+        let tris = 0;
+        const mats: THREE.Material[] = [];
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const g = m.geometry;
+          tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+          (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.push(x));
+        });
+        const sz = box.getSize(new THREE.Vector3());
+        setInfo(`${Math.round(tris).toLocaleString("es-ES")} triángulos · ${sz.x.toFixed(2)} × ${sz.y.toFixed(2)} × ${sz.z.toFixed(2)}`);
+        ctl.current = {
+          camera,
+          controls,
+          radius,
+          setWire: (on) => mats.forEach((x) => ((x as THREE.MeshStandardMaterial).wireframe = on)),
+        };
       })
       .catch((e) => setError(String(e)));
 
@@ -72,6 +119,7 @@ export default function Visor3D({ url }: { url: string }) {
     loop();
 
     return () => {
+      ctl.current = null;
       cancelAnimationFrame(frame);
       ro.disconnect();
       controls.dispose();
@@ -91,9 +139,50 @@ export default function Visor3D({ url }: { url: string }) {
     };
   }, [url]);
 
+  const look = (v: Vista) => {
+    const c = ctl.current;
+    if (!c) return;
+    const d = new THREE.Vector3(...DIRS[v]).normalize();
+    const dist = v === "inicio" ? c.radius * 2.7 : c.radius * 2.6;
+    // A chosen view should stay put: stop the auto-rotation.
+    c.controls.autoRotate = false;
+    setSpin(false);
+    c.controls.target.set(0, 0, 0);
+    c.camera.position.copy(d.multiplyScalar(dist));
+    c.controls.update();
+  };
+  const toggleSpin = () => {
+    const c = ctl.current;
+    if (!c) return;
+    c.controls.autoRotate = !spin;
+    setSpin(!spin);
+  };
+  const toggleWire = () => {
+    ctl.current?.setWire(!wire);
+    setWire(!wire);
+  };
+
   return (
     <div className="visor3d" ref={host}>
       {error && <div className="error">No se pudo abrir el modelo: {error}</div>}
+      {menu && !error && (
+        <div className="visor3d-menu" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="visor3d-views">
+            <button className="mini" onClick={() => look("frente")}>Frente</button>
+            <button className="mini" onClick={() => look("derecha")}>Derecha</button>
+            <button className="mini" onClick={() => look("atras")}>Atrás</button>
+            <button className="mini" onClick={() => look("izquierda")}>Izquierda</button>
+            <button className="mini" onClick={() => look("arriba")}>Arriba</button>
+            <button className="mini" onClick={() => look("abajo")}>Abajo</button>
+          </div>
+          <div className="visor3d-views">
+            <button className={"mini" + (spin ? " on" : "")} onClick={toggleSpin}>Girar solo</button>
+            <button className={"mini" + (wire ? " on" : "")} onClick={toggleWire}>Malla</button>
+            <button className="mini" onClick={() => look("inicio")}>Centrar</button>
+          </div>
+        </div>
+      )}
+      {menu && info && <div className="visor3d-info muted small">{info}</div>}
     </div>
   );
 }

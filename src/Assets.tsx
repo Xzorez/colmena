@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, Asset, Snapshot } from "./api";
+
+const Visor3D = lazy(() => import("./Visor3D"));
 
 const cache = new Map<string, Promise<string>>();
 function useData(name?: string) {
@@ -12,11 +14,16 @@ function useData(name?: string) {
   return url;
 }
 
-function Thumb({ a, onOpen }: { a: Asset; onOpen: (name: string) => void }) {
+function Thumb({ a, onOpen, onModel }: { a: Asset; onOpen: (name: string) => void; onModel: (a: Asset) => void }) {
   const name = a.tipo === "3d" ? a.vista ?? a.concepto : a.archivo;
   const url = useData(name);
+  const open = () => (a.tipo === "3d" ? onModel(a) : name && onOpen(name));
   return (
-    <div className={"asset-thumb" + (a.tipo === "3d" ? " wide" : "")} onClick={() => name && onOpen(name)}>
+    <div
+      className={"asset-thumb" + (a.tipo === "3d" ? " wide model" : "")}
+      onClick={open}
+      title={a.tipo === "3d" ? "Abrir el visor 3D" : undefined}
+    >
       {url ? <img src={url} alt={a.ruta} /> : <span className="muted small">{name ? "…" : "sin vista"}</span>}
     </div>
   );
@@ -35,6 +42,43 @@ function Big({ name, onClose }: { name: string; onClose: () => void }) {
       }}
     >
       {url && <img src={url} />}
+    </div>
+  );
+}
+
+/** The 3D viewer for a gallery model: turn it, preset views, wireframe. Esc or a click outside closes only the viewer. */
+function ModelBig({ a, onClose }: { a: Asset; onClose: () => void }) {
+  const url = useData(a.archivo);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [onClose]);
+  return (
+    <div
+      className="model-big"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <div className="panel island" onClick={(e) => e.stopPropagation()}>
+        <div className="row">
+          <code title={a.prompt}>{a.ruta}</code>
+          <span className="muted small">Arrastra para girar · rueda para acercar · clic derecho para mover</span>
+          <div className="spacer" />
+          <button className="mini" onClick={onClose}>
+            Cerrar
+          </button>
+        </div>
+        <Suspense fallback={<p className="muted">Cargando visor…</p>}>
+          {url ? <Visor3D url={url} menu /> : <p className="muted">Cargando modelo…</p>}
+        </Suspense>
+      </div>
     </div>
   );
 }
@@ -159,11 +203,12 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
   const [path, setPath] = useState("");
   const [size, setSize] = useState("512x512");
   const [transparent, setTransparent] = useState(true);
-  const [quality, setQuality] = useState(false);
-  const [faces, setFaces] = useState(6000);
+  const [quality, setQuality] = useState(true);
+  const [faces, setFaces] = useState(10000);
   const [tiles, setTiles] = useState(1);
   const [ref, setRef] = useState("");
   const [big, setBig] = useState<string | null>(null);
+  const [model, setModel] = useState<Asset | null>(null);
   const [tab, setTab] = useState<"assets" | "capturas">("assets");
   const [batch, setBatch] = useState(false);
   const [style, setStyle] = useState<string | null>(null);
@@ -179,8 +224,8 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
   const submit = () => {
     const opts =
       kind === "imagen"
-        ? ["--tam", size, ...(transparent ? ["--transparente"] : []), ...(quality ? ["--calidad"] : []), ...(ref.trim() ? ["--ref", ref.trim()] : [])]
-        : ["--caras", String(faces), "--huella", String(tiles), ...(quality ? ["--calidad"] : [])];
+        ? ["--tam", size, ...(transparent ? ["--transparente"] : []), ...(quality ? [] : ["--rapida"]), ...(ref.trim() ? ["--ref", ref.trim()] : [])]
+        : ["--caras", String(faces), "--huella", String(tiles), ...(quality ? [] : ["--rapida"])];
     if (batch) {
       const jobs = batchJobs(prompt, path, kind === "3d" ? "glb" : "png");
       run(api.assetBatch(kind, jobs, opts).then(() => setPrompt("")));
@@ -277,7 +322,7 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
               <>
               <label className="inline">
                 Caras
-                <input className="narrow" type="number" min={500} step={500} value={faces} onChange={(e) => setFaces(+e.target.value || 6000)} />
+                <input className="narrow" type="number" min={500} step={500} value={faces} onChange={(e) => setFaces(+e.target.value || 10000)} />
               </label>
               <label className="inline" title="Lado mayor en planta, en unidades del juego (casillas). Queda apoyado en el suelo y centrado. 0: tal cual sale">
                 Casillas
@@ -285,7 +330,7 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
               </label>
               </>
             )}
-            <label className="check" title="25 pasos en vez de 8: más lento, sigue mejor el estilo">
+            <label className="check" title="25 pasos en vez de 8: más lento, pero con más detalle (desmárcalo solo para pruebas rápidas)">
               <input type="checkbox" checked={quality} onChange={(e) => setQuality(e.target.checked)} />
               Calidad
             </label>
@@ -304,8 +349,8 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
                   ? `${jobs.length} assets: ${jobs.map((j) => j.path.split("/").pop()).join(", ")}`
                   : "Escribe una descripción por línea."
                 : kind === "imagen"
-                  ? "Unos 20 s (40 s con calidad)."
-                  : "Unos 1-2 min: primero dibuja el concepto y luego lo pasa a 3D."}
+                  ? quality ? "Unos 40 s (20 s sin calidad, con menos detalle)." : "Unos 20 s: modo rápido, con menos detalle."
+                  : "Unos 2-3 min: primero dibuja el concepto y luego lo pasa a 3D."}
             </small>
             <div className="spacer" />
             <button
@@ -322,7 +367,7 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
           {list.filter((a) => a.tipo !== "captura").length === 0 && <p className="muted small">Todavía no hay nada generado en este proyecto.</p>}
           {list.filter((a) => a.tipo !== "captura").map((a) => (
             <div className="asset-card" key={a.id}>
-              <Thumb a={a} onOpen={setBig} />
+              <Thumb a={a} onOpen={setBig} onModel={setModel} />
               <div className="asset-meta">
                 <span className={"difficulty " + (a.tipo === "3d" ? "d-hard" : "d-easy")}>{a.tipo === "3d" ? "3D" : "Imagen"}</span>
                 <code title={a.ruta}>{a.ruta}</code>
@@ -348,6 +393,7 @@ export function AssetsModal({ snap, run, onClose }: { snap: Snapshot; run: (p: P
         </div>
       </div>
       {big && <Big name={big} onClose={() => setBig(null)} />}
+      {model && <ModelBig a={model} onClose={() => setModel(null)} />}
     </div>
   );
 }

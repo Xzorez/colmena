@@ -56,9 +56,9 @@ const ASSETS_HINT: &str = "Assets con IA local (OBLIGATORIO): cuando la tarea ne
 texturas, fondos, UI) o modelo 3D, lo GENERAS TÚ con `colmena-asset` y lo dejas en el proyecto con su ruta final, cargado \
 por el juego y con commit. No dejes guías, listas de prompts ni huecos para que el usuario genere los assets, ni te quedes \
 en un respaldo dibujado con código: un respaldo puede quedar, pero los archivos reales tienen que existir al entregar. \
-`colmena-asset imagen \"descripción del objeto en inglés\" -o ruta.png [--tam 256x256] [--transparente]` tarda unos 20 s \
-(lee `colmena-asset --help`); `colmena-asset 3d \"descripción\" -o ruta.glb [--caras 6000]` hace un modelo low-poly con \
-texturas en ~1-2 min. Genera los de una misma familia (todos los iconos, todos los edificios) en la misma tarea, uno tras \
+`colmena-asset imagen \"descripción del objeto en inglés\" -o ruta.png [--tam 256x256] [--transparente]` tarda unos 40 s \
+(lee `colmena-asset --help`); `colmena-asset 3d \"descripción\" -o ruta.glb [--caras 10000]` hace un modelo low-poly con \
+texturas en ~2-3 min. Usa siempre la calidad por defecto: no pases --rapida, que pierde detalle. Genera los de una misma familia (todos los iconos, todos los edificios) en la misma tarea, uno tras \
 otro, para que casen. Todo se dibuja con el estilo común del proyecto (`colmena-asset estilo` lo muestra; si está vacío y \
 eres el primero, fíjalo con una frase que describa el estilo visual del juego; si ya existe, no lo cambies sin que lo pida \
 el usuario), así que describe solo el objeto. Abre lo generado para mirarlo y repite con otra descripción o `--semilla` si \

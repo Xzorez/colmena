@@ -974,7 +974,7 @@ export default function Pizarra({ active }: { active: boolean }) {
                 <button className="mini" title="Dibuja lo que dice la nota y lo pone al lado" onClick={() => generate(one, "imagen")}>
                   Generar imagen
                 </button>
-                <button className="mini" title="Modela en 3D lo que dice la nota (1-2 min)" onClick={() => generate(one, "3d")}>
+                <button className="mini" title="Modela en 3D lo que dice la nota (2-3 min)" onClick={() => generate(one, "3d")}>
                   Generar 3D
                 </button>
               </>
@@ -1328,7 +1328,7 @@ function ModelViewer({ glb, from, onClose }: { glb: string; from?: "galeria" | "
             Cerrar
           </button>
         </div>
-        <Suspense fallback={<p className="muted">Cargando visor…</p>}>{url ? <Visor3D url={url} /> : <p className="muted">Cargando modelo…</p>}</Suspense>
+        <Suspense fallback={<p className="muted">Cargando visor…</p>}>{url ? <Visor3D url={url} menu /> : <p className="muted">Cargando modelo…</p>}</Suspense>
       </div>
     </div>
   );

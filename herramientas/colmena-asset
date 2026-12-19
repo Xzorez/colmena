@@ -2,7 +2,7 @@
 """colmena-asset: assets de juego con la IA local (ComfyUI).
 
   colmena-asset imagen "descripción" -o assets/iconos/madera.png [--tam 256x256] [--transparente]
-  colmena-asset 3d "descripción" -o assets/modelos/fundicion.glb [--caras 6000]
+  colmena-asset 3d "descripción" -o assets/modelos/fundicion.glb [--caras 10000]
   colmena-asset 3d --imagen concepto.png -o assets/modelos/fundicion.glb
 
 Imágenes: NoctQ (Qwen-Image 2.1), con transparencia real si se pide.
@@ -476,7 +476,9 @@ def main():
                    help="partir de esta imagen: variantes del MISMO objeto (nivel 2, otro color, dañado…). "
                         "Para que casen objetos distintos no uses --ref: ya se aplica el estilo del proyecto")
     i.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
-    i.add_argument("--calidad", action="store_true", help="25 pasos en vez de 8: más lento (~40 s), sigue mejor el estilo")
+    # Quality is the default: the 8-step fast mode loses detail and makes the 3D concepts look odd.
+    i.add_argument("--calidad", dest="calidad", action="store_true", default=True, help="25 pasos (por defecto, ~40 s)")
+    i.add_argument("--rapida", dest="calidad", action="store_false", help="8 pasos: ~20 s pero con menos detalle (solo para pruebas)")
     i.add_argument("--semilla", type=int)
     i.set_defaults(fn=cmd_imagen)
 
@@ -487,10 +489,11 @@ def main():
     d.add_argument("--huella", type=float, default=1.0,
                    help="lado mayor en planta, en unidades del juego (por defecto 1 = una casilla); 0 = no tocar")
     d.add_argument("--imagen", help="usar esta imagen (un objeto entero, centrado) en vez de dibujarla")
-    d.add_argument("--caras", type=int, default=6000, help="caras del modelo final (por defecto 6000, low-poly)")
-    d.add_argument("--textura", type=int, default=1024, choices=[512, 1024, 2048], help="lado de la textura")
+    d.add_argument("--caras", type=int, default=10000, help="caras del modelo final (por defecto 10000, low-poly)")
+    d.add_argument("--textura", type=int, default=2048, choices=[512, 1024, 2048], help="lado de la textura (por defecto 2048)")
     d.add_argument("--detalle", type=int, default=1024, choices=[1024, 1536], help="resolución interna (1536: más fino, más VRAM)")
-    d.add_argument("--calidad", action="store_true", help="dibujar el concepto con 25 pasos")
+    d.add_argument("--calidad", dest="calidad", action="store_true", default=True, help="concepto con 25 pasos (por defecto)")
+    d.add_argument("--rapida", dest="calidad", action="store_false", help="concepto con 8 pasos: más rápido, peor modelo")
     d.add_argument("--semilla", type=int)
     d.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
     d.set_defaults(fn=cmd_3d)

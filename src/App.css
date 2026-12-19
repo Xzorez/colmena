@@ -415,3 +415,15 @@ header .tabs button.on { background: var(--selected-fill); color: var(--accent);
 .agent-picks { display: flex; flex-wrap: wrap; gap: 4px; }
 .agent-picks button { padding: 2px 8px; font-size: 12px; color: var(--fg-dim); }
 .agent-picks button.on { color: var(--accent); border-color: var(--accent); background: var(--selected-fill); }
+
+/* ------------------------------------------------------------------- 3D model viewer (gallery + whiteboard) */
+.visor3d { position: relative; width: 100%; height: 100%; min-height: 200px; border-radius: var(--radius); overflow: hidden; background: radial-gradient(#3a3f4a, #1c1f25); }
+.visor3d canvas { display: block; }
+.visor3d .error { position: absolute; inset: 0; display: grid; place-items: center; color: var(--red); }
+.visor3d-menu { position: absolute; top: 8px; left: 8px; display: grid; gap: 4px; }
+.visor3d-views { display: flex; gap: 4px; flex-wrap: wrap; }
+.visor3d-menu .mini { background: #0009; backdrop-filter: blur(4px); }
+.visor3d-menu .mini.on { color: var(--accent); border-color: var(--accent); }
+.visor3d-info { position: absolute; bottom: 8px; left: 8px; background: #0009; padding: 2px 8px; }
+.model-big { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.8); display: grid; place-items: center; }
+.model-big .panel { width: min(1100px, 92vw); height: min(800px, 88vh); display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 10px; }

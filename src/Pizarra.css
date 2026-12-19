@@ -223,9 +223,6 @@ marker path { stroke: none; }
 .pz-overlay { position: fixed; inset: 0; background: #000b; display: grid; place-items: center; z-index: 30; }
 .pz-big { max-width: 92vw; max-height: 92vh; object-fit: contain; }
 .pz-viewer { width: min(1100px, 92vw); height: min(800px, 88vh); display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 10px; }
-.visor3d { position: relative; width: 100%; height: 100%; min-height: 200px; border-radius: var(--radius); overflow: hidden; background: radial-gradient(#3a3f4a, #1c1f25); }
-.visor3d canvas { display: block; }
-.visor3d .error { position: absolute; inset: 0; display: grid; place-items: center; color: var(--red); }
 .pz-news { position: absolute; right: 16px; bottom: 16px; z-index: 15; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-color: var(--accent); }
 .pz-generating { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--hairline); color: var(--accent); font-size: 12px; }
 .pz-generating button { margin-left: auto; }

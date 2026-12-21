@@ -368,6 +368,8 @@ td .dot { display: inline-block; margin-right: 5px; }
 .need.k-install { border-left-color: var(--red); }
 .need.k-install p { white-space: pre-wrap; font-family: var(--mono, monospace); font-size: 11px; }
 .need.k-installed { border-left-color: var(--green); }
+.need.k-install_wait { border-left-color: var(--yellow); }
+.need.k-install_wait p { white-space: pre-wrap; }
 
 /* Assets */
 .modal.assets { width: min(1100px, 92vw); max-height: 88vh; display: flex; flex-direction: column; }

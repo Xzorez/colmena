@@ -69,7 +69,14 @@ struct Inner {
     /// Important news waiting to be shown as a desktop notification, and since when.
     desktop: Vec<String>,
     desktop_at: Option<Instant>,
+    /// An install was postponed (exit code INSTALL_LATER) and a retry is scheduled.
+    install_retry: bool,
 }
+
+/// Exit code (EX_TEMPFAIL) an install script uses to say "not now, try again later", for
+/// example because the app is open. Colmena does not count it as installed and retries.
+const INSTALL_LATER: i32 = 75;
+const INSTALL_RETRY: Duration = Duration::from_secs(120);
 
 impl Inner {
     fn task(&self, id: &str) -> Option<&Task> {
@@ -2291,11 +2298,46 @@ Colmena no usará {name} durante {hours} h.",
             // Like the check: what the install changed in tracked files must not block landings.
             let _ = git(&project, &["checkout", "--", "."]);
             let name = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let (ok, text) = match out {
-                Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
-                Err(err) => (false, err.to_string()),
+            let (ok, code, text) = match out {
+                Ok(o) => (o.status.success(), o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned()),
+                Err(err) => (false, None, err.to_string()),
             };
             let mut i = e.lock();
+            if code == Some(INSTALL_LATER) {
+                // Not installed: let a later landing or the retry install this commit.
+                i.board.installed_head.clear();
+                i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
+                let why = tail(&strip_ansi(&text), 400);
+                i.log(format!("Instalación aplazada: {name} (se reintenta cada {} min)", INSTALL_RETRY.as_secs() / 60));
+                let msg = format!(
+                    "La instalación de {name} quedó APLAZADA, no se ha instalado nada. Colmena la reintentará sola cada {} min.\n{why}",
+                    INSTALL_RETRY.as_secs() / 60
+                );
+                if i.need(None, "install_wait", msg.clone()) {
+                    i.chat_note(msg, false);
+                }
+                let schedule = !i.install_retry;
+                i.install_retry = true;
+                i.save();
+                drop(i);
+                e.emit();
+                if schedule {
+                    let e = e.clone();
+                    thread::spawn(move || {
+                        thread::sleep(INSTALL_RETRY);
+                        let same = {
+                            let mut i = e.lock();
+                            i.install_retry = false;
+                            i.project.as_deref() == Some(project.as_path())
+                        };
+                        if same {
+                            e.maybe_install(&project, false);
+                        }
+                    });
+                }
+                return;
+            }
+            i.needs.retain(|n| n.kind != "install_wait");
             if ok {
                 i.log(format!("Instalado: {name}"));
                 i.chat_note(format!("Colmena instaló {name} con lo último integrado"), false);
@@ -2523,7 +2565,8 @@ código), o alguien dejó una guía o lista de prompts para que el usuario los g
 una herramienta de terminal, una web local), asegúrate de que en la raíz hay un instalar.sh que lo compila y lo deja \
 instalado para este usuario, sin sudo y sin preguntar nada, y que se puede ejecutar varias veces: por ejemplo, para \
 una app de escritorio, el ejecutable en ~/.local/bin y su lanzador .desktop con icono en ~/.local/share/applications. \
-Si ya existe, compruébalo y corrígelo. Si el proyecto no es algo que se instale (una librería), no lo crees.\n\
+Si ya existe, compruébalo y corrígelo. Si instalar.sh decide no instalar ahora (por ejemplo porque la app está \
+abierta), debe salir con el código 75, no con 0: Colmena lo trata como aplazado y lo reintenta solo. Si el proyecto no es algo que se instale (una librería), no lo crees.\n\
 5. Al final, deja el trabajo ORGANIZADO en la pizarra del usuario (la pestaña Pizarra de Colmena) con `colmena-pizarra`: \
 lee `colmena-pizarra --help`, escribe un JSON y ejecuta `colmena-pizarra montar archivo.json` (el JSON fuera del proyecto, \
 por ejemplo en /tmp, para no meterlo en el commit). Un tablero nuevo, «Resumen: <objetivo en pocas palabras>», con: un \

@@ -71,7 +71,13 @@ struct Inner {
     desktop_at: Option<Instant>,
     /// An install was postponed (exit code INSTALL_LATER) and a retry is scheduled.
     install_retry: bool,
+    /// The inbox file of the objective the planner is working on: removed only when the
+    /// plan is on the board (or failed), so a restart while planning does not lose it.
+    planning_file: Option<PathBuf>,
 }
+
+/// Inbox objectives being planned wait here; back to the inbox if Colmena stopped mid-plan.
+const PLANNING_DIR: &str = "planificando";
 
 /// Exit code (EX_TEMPFAIL) an install script uses to say "not now, try again later", for
 /// example because the app is open. Colmena does not count it as installed and retries.
@@ -628,6 +634,9 @@ impl Engine {
                         }
                     }
                     i.planning = false;
+                    if let Some(f) = i.planning_file.take() {
+                        let _ = fs::remove_file(f);
+                    }
                     if !unavailable.is_empty() {
                         i.log(format!(
                             "Orquestador: {} no está disponible; sus tareas van a {agent}",
@@ -641,6 +650,9 @@ impl Engine {
                 Err(err) => {
                     let mut i = e.lock();
                     i.planning = false;
+                    if let Some(f) = i.planning_file.take() {
+                        let _ = fs::remove_file(f);
+                    }
                     i.need(None, "plan", format!("El orquestador no pudo planificar: {err:#}"));
                     i.log(format!("Orquestador: error: {err:#}"));
                     i.chat_note(format!("El planificador NO pudo repartir «{}»: {err:#}", short(&objective, 100)), true);
@@ -1034,7 +1046,11 @@ Reglas:\n\
             i.log(format!("{t}: sin errores que corregir"));
             i.save();
             drop(i);
+            let _ = git(&project, &["worktree", "remove", "--force", &wt.display().to_string()]);
+            let _ = git(&project, &["branch", "-D", &task.branch()]);
             self.emit();
+            // The objective is done like any other: install what the team landed.
+            self.maybe_install(&project, false);
             return;
         }
         if finished {
@@ -1210,6 +1226,13 @@ Reglas:\n\
     fn read_inbox(self: &Arc<Self>) -> bool {
         let Some(project) = self.lock().project.clone() else { return false };
         let dir = project.join(".colmena/inbox");
+        let pending = dir.join(PLANNING_DIR);
+        // An objective left here with no planner running: Colmena stopped mid-plan. Retry it.
+        if !self.lock().planning {
+            for e in fs::read_dir(&pending).into_iter().flatten().flatten() {
+                let _ = fs::rename(e.path(), dir.join(e.file_name()));
+            }
+        }
         let Ok(entries) = fs::read_dir(&dir) else { return false };
         let mut files: Vec<PathBuf> = entries
             .flatten()
@@ -1248,7 +1271,17 @@ Reglas:\n\
                 if self.lock().planning {
                     continue; // the planner is busy: keep it for later
                 }
-                self.plan(obj.clone(), agent).map(|_| format!("objetivo enviado al planificador: «{}»", short(&obj, 80)))
+                // Keep the file until the plan is on the board.
+                let keep = pending.join(f.file_name().unwrap_or_default());
+                if fs::create_dir_all(&pending).is_ok() && fs::rename(&f, &keep).is_ok() {
+                    self.lock().planning_file = Some(keep.clone());
+                }
+                let r = self.plan(obj.clone(), agent);
+                if r.is_err() {
+                    self.lock().planning_file = None;
+                    let _ = fs::remove_file(&keep);
+                }
+                r.map(|_| format!("objetivo enviado al planificador: «{}»", short(&obj, 80)))
             } else if let Some(t) = v.get("tarea") {
                 let title = str_of(t, "titulo");
                 let prompt = str_of(t, "instrucciones");

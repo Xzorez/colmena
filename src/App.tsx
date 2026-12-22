@@ -702,6 +702,16 @@ function SettingsModal({ settings, onClose, run }: { settings: Settings; onClose
           vuelves a Colmena.
         </small>
         <label className="check">
+          <input type="checkbox" checked={s.discord} onChange={(e) => set("discord", e.target.checked)} />
+          Mostrar Colmena en Discord
+        </label>
+        {s.discord && (
+          <label className="check">
+            <input type="checkbox" checked={s.discord_project} onChange={(e) => set("discord_project", e.target.checked)} />
+            Enseñar también el nombre de este proyecto
+          </label>
+        )}
+        <label className="check">
           <input type="checkbox" checked={s.auto_install} onChange={(e) => set("auto_install", e.target.checked)} />
           Instalar al terminar
         </label>

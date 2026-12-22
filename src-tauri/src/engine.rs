@@ -1340,6 +1340,23 @@ Reglas:\n\
         self.emit();
     }
 
+    /// What Discord shows about Colmena; None when there is no project or the user turned it off.
+    pub fn presence(&self) -> Option<crate::discord::Presence> {
+        let i = self.lock();
+        let s = &i.board.settings;
+        let project = i.project.as_ref().filter(|_| s.discord)?;
+        let name = project.file_name().map(|n| n.to_string_lossy().into_owned());
+        let tasks = &i.board.tasks;
+        let count = |st: Status| tasks.iter().filter(|t| t.status == st).count();
+        Some(crate::discord::describe(
+            name.as_deref().filter(|_| s.discord_project),
+            count(Status::Running),
+            count(Status::Landed),
+            tasks.len() - count(Status::Cancelled),
+            i.planning,
+        ))
+    }
+
     /// Shows the queued news as one desktop notification, a few seconds after the first one,
     /// unless the user is looking at Colmena already. Clicking it brings Colmena to the front.
     fn desktop_notify(self: &Arc<Self>) {

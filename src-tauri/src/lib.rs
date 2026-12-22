@@ -1,5 +1,6 @@
 mod agents;
 mod assets;
+mod discord;
 mod engine;
 mod git;
 mod model;
@@ -322,6 +323,7 @@ pub fn run() {
                     eprintln!("colmena: {e:#}");
                 }
             }
+            discord::watch(engine.clone());
             app.manage(engine);
             theme::watch(app.handle().clone());
             Ok(())

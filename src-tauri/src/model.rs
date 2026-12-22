@@ -148,6 +148,12 @@ pub struct Settings {
     /// Desktop notifications for important news while Colmena is not the focused window.
     #[serde(default = "yes")]
     pub desktop_alerts: bool,
+    /// Show Colmena as your activity in Discord.
+    #[serde(default = "yes")]
+    pub discord: bool,
+    /// Also tell Discord the name of this project.
+    #[serde(default)]
+    pub discord_project: bool,
 }
 
 impl Settings {
@@ -226,6 +232,8 @@ impl Default for Settings {
             play_cmd: String::new(),
             chat_alerts: true,
             desktop_alerts: true,
+            discord: true,
+            discord_project: false,
         }
     }
 }

@@ -78,6 +78,8 @@ export interface Settings {
   play_cmd: string;
   chat_alerts: boolean;
   desktop_alerts: boolean;
+  discord: boolean;
+  discord_project: boolean;
 }
 
 export interface Need {

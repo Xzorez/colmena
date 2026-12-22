@@ -3,6 +3,7 @@ mod assets;
 mod discord;
 mod engine;
 mod git;
+mod idioma;
 mod model;
 mod theme;
 mod usage;
@@ -98,6 +99,16 @@ fn project_state(path: String) -> &'static str {
 #[tauri::command]
 fn prepare_project(path: String) -> Result<(), String> {
     git::prepare_project(std::path::Path::new(&path)).map_err(err)
+}
+
+#[tauri::command]
+fn language() -> &'static str {
+    if idioma::english() { "en" } else { "es" }
+}
+
+#[tauri::command]
+fn set_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
+    idioma::save(&app, &language).map_err(err)
 }
 
 #[tauri::command]
@@ -317,6 +328,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            idioma::load(app.handle());
             let engine = Engine::new(app.handle().clone());
             if let Some(path) = std::env::args().nth(1).filter(|a| !a.starts_with('-')) {
                 if let Err(e) = engine.open_project(&path) {
@@ -345,6 +357,8 @@ pub fn run() {
             project_state,
             prepare_project,
             last_project,
+            language,
+            set_language,
             plan,
             add_task,
             update_settings,

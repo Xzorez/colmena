@@ -1,3 +1,4 @@
+import { tr, locale } from "./idioma";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -100,7 +101,7 @@ export default function Visor3D({ url, menu = false }: { url: string; menu?: boo
           (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => mats.push(x));
         });
         const sz = box.getSize(new THREE.Vector3());
-        setInfo(`${Math.round(tris).toLocaleString("es-ES")} triángulos · ${sz.x.toFixed(2)} × ${sz.y.toFixed(2)} × ${sz.z.toFixed(2)}`);
+        setInfo(tr("{0} triángulos · {1} × {2} × {3}", Math.round(tris).toLocaleString(locale()), sz.x.toFixed(2), sz.y.toFixed(2), sz.z.toFixed(2)));
         ctl.current = {
           camera,
           controls,
@@ -164,21 +165,21 @@ export default function Visor3D({ url, menu = false }: { url: string; menu?: boo
 
   return (
     <div className="visor3d" ref={host}>
-      {error && <div className="error">No se pudo abrir el modelo: {error}</div>}
+      {error && <div className="error">{tr("No se pudo abrir el modelo:")} {error}</div>}
       {menu && !error && (
         <div className="visor3d-menu" onMouseDown={(e) => e.stopPropagation()}>
           <div className="visor3d-views">
-            <button className="mini" onClick={() => look("frente")}>Frente</button>
-            <button className="mini" onClick={() => look("derecha")}>Derecha</button>
-            <button className="mini" onClick={() => look("atras")}>Atrás</button>
-            <button className="mini" onClick={() => look("izquierda")}>Izquierda</button>
-            <button className="mini" onClick={() => look("arriba")}>Arriba</button>
-            <button className="mini" onClick={() => look("abajo")}>Abajo</button>
+            <button className="mini" onClick={() => look("frente")}>{tr("Frente")}</button>
+            <button className="mini" onClick={() => look("derecha")}>{tr("Derecha")}</button>
+            <button className="mini" onClick={() => look("atras")}>{tr("Atrás")}</button>
+            <button className="mini" onClick={() => look("izquierda")}>{tr("Izquierda")}</button>
+            <button className="mini" onClick={() => look("arriba")}>{tr("Arriba")}</button>
+            <button className="mini" onClick={() => look("abajo")}>{tr("Abajo")}</button>
           </div>
           <div className="visor3d-views">
-            <button className={"mini" + (spin ? " on" : "")} onClick={toggleSpin}>Girar solo</button>
-            <button className={"mini" + (wire ? " on" : "")} onClick={toggleWire}>Malla</button>
-            <button className="mini" onClick={() => look("inicio")}>Centrar</button>
+            <button className={"mini" + (spin ? " on" : "")} onClick={toggleSpin}>{tr("Girar solo")}</button>
+            <button className={"mini" + (wire ? " on" : "")} onClick={toggleWire}>{tr("Malla")}</button>
+            <button className="mini" onClick={() => look("inicio")}>{tr("Centrar")}</button>
           </div>
         </div>
       )}

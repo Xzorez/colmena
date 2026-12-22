@@ -1,7 +1,7 @@
 //! Game assets with the local AI: the `colmena-asset` tool (NoctQ images, Pixal3D models in
 //! ComfyUI) and the project's gallery in .colmena/assets.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -165,7 +165,7 @@ pub fn data_url(project: &Path, name: &str) -> Result<String> {
 /// A file of `dir` (plain name, no paths) as a data URL.
 pub fn file_url(dir: &Path, name: &str) -> Result<String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) || name.starts_with('.') {
-        bail!("nombre no válido");
+        crate::bail_txt!("nombre no válido", "invalid name");
     }
     let bytes = fs::read(dir.join(name)).with_context(|| format!("no existe {name}"))?;
     let mime = match name.rsplit('.').next().unwrap_or("") {
@@ -191,7 +191,7 @@ pub fn pizarra_read(project: &Path) -> String {
 }
 
 pub fn pizarra_write(project: &Path, json: &str) -> Result<()> {
-    serde_json::from_str::<serde_json::Value>(json).context("la pizarra no es JSON válido")?;
+    serde_json::from_str::<serde_json::Value>(json).context(crate::idioma::tr("la pizarra no es JSON válido", "the whiteboard is not valid JSON"))?;
     let path = project.join(".colmena/pizarra.json");
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, json)?;
@@ -201,15 +201,15 @@ pub fn pizarra_write(project: &Path, json: &str) -> Result<()> {
 
 /// Stores an image pasted on the whiteboard (a data URL) and returns its file name.
 pub fn pizarra_image(project: &Path, data_url: &str) -> Result<String> {
-    let (head, data) = data_url.split_once(',').context("imagen no válida")?;
+    let (head, data) = data_url.split_once(',').context(crate::idioma::tr("imagen no válida", "invalid image"))?;
     let ext = match head {
         h if h.contains("image/png") => "png",
         h if h.contains("image/jpeg") => "jpg",
         h if h.contains("image/webp") => "webp",
         h if h.contains("image/gif") => "gif",
-        _ => bail!("solo se pueden pegar imágenes PNG, JPEG, WebP o GIF"),
+        _ => crate::bail_txt!("solo se pueden pegar imágenes PNG, JPEG, WebP o GIF", "you can only paste PNG, JPEG, WebP or GIF images"),
     };
-    let bytes = unbase64(data).context("imagen dañada")?;
+    let bytes = unbase64(data).context(crate::idioma::tr("imagen dañada", "damaged image"))?;
     let dir = pizarra_dir(project);
     fs::create_dir_all(&dir)?;
     let name = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
@@ -225,8 +225,8 @@ pub fn pizarra_apply(project: &Path, op: &serde_json::Value) -> Result<()> {
     if data.get("version") != Some(&json!(1)) || data.pointer("/boards/inicio").is_none() {
         data = json!({"version": 1, "boards": {"inicio": {"name": "Inicio", "items": [], "links": [], "view": {"x": 80, "y": 80, "z": 1}}}});
     }
-    let changes = op.get("boards").and_then(Value::as_object).context("cambio de pizarra sin tableros")?;
-    let boards = data["boards"].as_object_mut().context("pizarra dañada")?;
+    let changes = op.get("boards").and_then(Value::as_object).context(crate::idioma::tr("cambio de pizarra sin tableros", "whiteboard change without boards"))?;
+    let boards = data["boards"].as_object_mut().context(crate::idioma::tr("pizarra dañada", "damaged whiteboard"))?;
     for (id, change) in changes {
         let board = boards.entry(id.clone()).or_insert_with(|| {
             json!({
@@ -295,10 +295,10 @@ fn base64(data: &[u8]) -> String {
 pub fn check_target(path: &str, ext: &str) -> Result<String> {
     let p = path.trim().trim_start_matches("./");
     if p.is_empty() || p.starts_with('/') || p.split('/').any(|c| c == ".." || c.is_empty()) || p.starts_with(".colmena") {
-        bail!("La ruta tiene que ser relativa al proyecto, por ejemplo assets/iconos/madera.{ext}");
+        crate::bail_txt!("La ruta tiene que ser relativa al proyecto, por ejemplo assets/iconos/madera.{ext}", "The path has to be relative to the project, for example assets/icons/wood.{ext}");
     }
     if !p.to_lowercase().ends_with(&format!(".{ext}")) {
-        bail!("La ruta tiene que acabar en .{ext}");
+        crate::bail_txt!("La ruta tiene que acabar en .{ext}", "The path has to end in .{ext}");
     }
     Ok(p.to_string())
 }

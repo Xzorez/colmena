@@ -1,6 +1,6 @@
 [package]
 name = "colmena"
-version = "0.16.0"
+version = "0.17.0"
 description = "Un equipo de agentes de programación en una ventana"
 authors = ["xzorez"]
 license = "GPL-3.0-only"

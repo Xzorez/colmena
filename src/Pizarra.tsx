@@ -1,3 +1,4 @@
+import { tr } from "./idioma";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, Asset, CHAT, onSnapshot } from "./api";
@@ -213,7 +214,7 @@ export default function Pizarra({ active }: { active: boolean }) {
 
   const generate = (it: Item, kind: "imagen" | "3d") => {
     const prompt = promptText(it.text ?? "");
-    if (!prompt) return setError("Escribe en la nota qué quieres generar.");
+    if (!prompt) return setError(tr("Escribe en la nota qué quieres generar."));
     const tag = `pz-${uid()}`;
     api
       .assetGenerate({ kind, prompt, path: "", opts: kind === "imagen" ? ["--tam", "1024x1024"] : ["--caras", "6000"], tag })
@@ -338,7 +339,7 @@ export default function Pizarra({ active }: { active: boolean }) {
     const it = newItem(kind, p.x, p.y);
     if (kind === "tablero") {
       it.board = uid();
-      extra[it.board] = emptyBoard("Tablero nuevo");
+      extra[it.board] = emptyBoard(tr("Tablero nuevo"));
     }
     if (intoColumn) {
       addToColumn([it], intoColumn, extra);
@@ -467,7 +468,7 @@ export default function Pizarra({ active }: { active: boolean }) {
     // Pasted board cards get their own empty board: the original keeps its contents.
     const extra: Record<string, Board> = {};
     for (const i of items) if (i.kind === "tablero") {
-      const name = (i.board && dataRef.current!.boards[i.board]?.name) || "Tablero";
+      const name = (i.board && dataRef.current!.boards[i.board]?.name) || tr("Tablero");
       i.board = uid();
       extra[i.board] = emptyBoard(name);
     }
@@ -479,9 +480,9 @@ export default function Pizarra({ active }: { active: boolean }) {
     const { items, links } = cloneCards(selected, 30, 30);
     const extra: Record<string, Board> = {};
     for (const i of items) if (i.kind === "tablero") {
-      const name = (i.board && dataRef.current!.boards[i.board]?.name) || "Tablero";
+      const name = (i.board && dataRef.current!.boards[i.board]?.name) || tr("Tablero");
       i.board = uid();
-      extra[i.board] = emptyBoard(`${name} (copia)`);
+      extra[i.board] = emptyBoard(tr("{0} (copia)", name));
     }
     addItems(items, extra, links);
   };
@@ -875,7 +876,7 @@ export default function Pizarra({ active }: { active: boolean }) {
   if (!project)
     return (
       <div className="pz-empty">
-        <p>Abre un proyecto en Colmena para usar su pizarra.</p>
+        <p>{tr("Abre un proyecto en Colmena para usar su pizarra.")}</p>
       </div>
     );
   if (!data || !board) return null;
@@ -925,7 +926,7 @@ export default function Pizarra({ active }: { active: boolean }) {
           return c ? renderCard(c, true) : null;
         }}
       />
-      <div className="pz-handle" title="Arrastra hasta otra tarjeta para unirlas" onMouseDown={(e) => startLink(e, it)} />
+      <div className="pz-handle" title={tr("Arrastra hasta otra tarjeta para unirlas")} onMouseDown={(e) => startLink(e, it)} />
       {!inColumn && it.kind !== "titulo" && <div className="pz-resize" onMouseDown={(e) => startResize(e, it)} />}
     </div>
   );
@@ -967,81 +968,81 @@ export default function Pizarra({ active }: { active: boolean }) {
                 <button key={c} className={"pz-dot " + (c ? `c-${c}` : "c-none") + (one.color === c || (!one.color && !c) ? " on" : "")} title={name} onClick={() => updateItem(one.id, { color: c || undefined }, "color")} />
               ))}
             <button className="mini" onClick={() => setEditing(one.id)}>
-              {one.kind === "tablero" ? "Renombrar" : "Editar"}
+              {one.kind === "tablero" ? tr("Renombrar") : tr("Editar")}
             </button>
             {one.kind === "nota" && !one.generating && (
               <>
-                <button className="mini" title="Dibuja lo que dice la nota y lo pone al lado" onClick={() => generate(one, "imagen")}>
-                  Generar imagen
+                <button className="mini" title={tr("Dibuja lo que dice la nota y lo pone al lado")} onClick={() => generate(one, "imagen")}>
+                  {tr("Generar imagen")}
                 </button>
-                <button className="mini" title="Modela en 3D lo que dice la nota (2-3 min)" onClick={() => generate(one, "3d")}>
-                  Generar 3D
+                <button className="mini" title={tr("Modela en 3D lo que dice la nota (2-3 min)")} onClick={() => generate(one, "3d")}>
+                  {tr("Generar 3D")}
                 </button>
               </>
             )}
             {one.kind !== "tablero" && (
               <button className="mini" onClick={() => setSend(cardsText(board, [one.id]))}>
-                Repartir…
+                {tr("Repartir…")}
               </button>
             )}
             {one.kind === "tablero" && one.board && (
               <button className="mini" onClick={() => openBoard(one.board!)}>
-                Abrir
+                {tr("Abrir")}
               </button>
             )}
             <button className="mini ghost" onClick={() => remove([one.id])}>
-              Borrar
+              {tr("Borrar")}
             </button>
           </div>
         )}
         {selected.length > 1 && (
           <div className="pz-bar">
-            <span className="muted small">{selected.length} tarjetas</span>
+            <span className="muted small">{selected.length} {tr("tarjetas")}</span>
             <button className="mini" onClick={() => setSend(cardsText(board, selected))}>
-              Repartir…
+              {tr("Repartir…")}
             </button>
             <button className="mini" onClick={duplicate}>
-              Duplicar
+              {tr("Duplicar")}
             </button>
             <button className="mini ghost" onClick={() => remove(selected)}>
-              Borrar
+              {tr("Borrar")}
             </button>
           </div>
         )}
         {link && (
           <div className="pz-bar">
-            <span className="muted small">Línea</span>
+            <span className="muted small">{tr("Línea")}</span>
             {LINE_COLORS.map((c) => (
               <button key={c} className={"pz-dot " + (c ? `c-${c}` : "c-none") + ((link.color ?? "") === c ? " on" : "")} onClick={() => editBoard((b) => ({ ...b, links: b.links.map((x) => (x.id === link.id ? { ...x, color: c || undefined } : x)) }))} />
             ))}
             <button className="mini" onClick={() => editBoard((b) => ({ ...b, links: b.links.map((x) => (x.id === link.id ? { ...x, arrow: x.arrow === false } : x)) }))}>
-              {link.arrow === false ? "Con flecha" : "Sin flecha"}
+              {link.arrow === false ? tr("Con flecha") : tr("Sin flecha")}
             </button>
             <button className="mini" onClick={() => editBoard((b) => ({ ...b, links: b.links.map((x) => (x.id === link.id ? { ...x, from: x.to, to: x.from } : x)) }))}>
-              Invertir
+              {tr("Invertir")}
             </button>
             <button className="mini" onClick={() => setEditingLink(link.id)}>
-              Texto
+              {tr("Texto")}
             </button>
             <button className="mini ghost" onClick={() => (editBoard((b) => ({ ...b, links: b.links.filter((x) => x.id !== link.id) })), setSelLink(null))}>
-              Borrar
+              {tr("Borrar")}
             </button>
           </div>
         )}
         <div className="pz-zoom">
-          <button className="mini ghost" onClick={undo} title="Deshacer (Ctrl+Z)">
+          <button className="mini ghost" onClick={undo} title={tr("Deshacer (Ctrl+Z)")}>
             ↶
           </button>
-          <button className="mini ghost" onClick={redo} title="Rehacer (Ctrl+Shift+Z)">
+          <button className="mini ghost" onClick={redo} title={tr("Rehacer (Ctrl+Shift+Z)")}>
             ↷
           </button>
-          <button className="mini ghost" onClick={() => setSearch(search === null ? "" : null)} title="Buscar (Ctrl+F)">
+          <button className="mini ghost" onClick={() => setSearch(search === null ? "" : null)} title={tr("Buscar (Ctrl+F)")}>
             ⌕
           </button>
-          <button className="mini ghost" onClick={fit} title="Ver todo">
+          <button className="mini ghost" onClick={fit} title={tr("Ver todo")}>
             {Math.round(view.z * 100)} %
           </button>
-          <button className={"mini " + (sidebar ? "" : "ghost")} onClick={() => setSidebar(!sidebar)} title="Mostrar u ocultar tus assets y capturas">
+          <button className={"mini " + (sidebar ? "" : "ghost")} onClick={() => setSidebar(!sidebar)} title={tr("Mostrar u ocultar tus assets y capturas")}>
             Panel
           </button>
         </div>
@@ -1051,7 +1052,7 @@ export default function Pizarra({ active }: { active: boolean }) {
         {TOOLS.map(([k, icon]) => (
           <button
             key={k}
-            title={`${KIND_LABEL[k]} (clic o arrastra)`}
+            title={tr("{0} (clic o arrastra)", KIND_LABEL[k])}
             draggable
             onDragStart={(e) => e.dataTransfer.setData("application/x-colmena", JSON.stringify({ nuevo: k }))}
             onClick={() => create(k)}
@@ -1060,9 +1061,9 @@ export default function Pizarra({ active }: { active: boolean }) {
             <small>{KIND_LABEL[k]}</small>
           </button>
         ))}
-        <label title="Imagen desde un archivo">
+        <label title={tr("Imagen desde un archivo")}>
           <span>▣</span>
-          <small>Imagen</small>
+          <small>{tr("Imagen")}</small>
           <input
             type="file"
             accept="image/*"
@@ -1139,7 +1140,7 @@ export default function Pizarra({ active }: { active: boolean }) {
               className="pz-label pz-label-edit"
               style={{ left: editLink.mx, top: editLink.my }}
               autoFocus
-              placeholder="Texto de la línea"
+              placeholder={tr("Texto de la línea")}
               defaultValue={editLink.l.label ?? ""}
               onMouseDown={(e) => e.stopPropagation()}
               onKeyDown={(e) => {
@@ -1160,10 +1161,9 @@ export default function Pizarra({ active }: { active: boolean }) {
           <div className="pz-hint">
             <b>{board.name}</b>
             <p>
-              Doble clic para escribir una nota · arrastra herramientas desde la izquierda · arrastra imágenes, modelos y capturas desde la
-              galería · Ctrl+V pega imágenes, enlaces y texto · une tarjetas arrastrando el punto de su borde
+              {tr("Doble clic para escribir una nota · arrastra herramientas desde la izquierda · arrastra imágenes, modelos y capturas desde la galería · Ctrl+V pega imágenes, enlaces y texto · une tarjetas arrastrando el punto de su borde")}
             </p>
-            <p className="muted small">Rueda: desplazar · Ctrl+rueda: zoom · espacio o botón central + arrastrar: mover el lienzo</p>
+            <p className="muted small">{tr("Rueda: desplazar · Ctrl+rueda: zoom · espacio o botón central + arrastrar: mover el lienzo")}</p>
           </div>
         )}
       </div>
@@ -1174,7 +1174,7 @@ export default function Pizarra({ active }: { active: boolean }) {
         <div className="pz-search island">
           <input
             autoFocus
-            placeholder="Buscar en todos los tableros…"
+            placeholder={tr("Buscar en todos los tableros…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => {
@@ -1184,7 +1184,7 @@ export default function Pizarra({ active }: { active: boolean }) {
           />
           {query && (
             <ul className="pz-scroll">
-              {results.length === 0 && <li className="muted small">Nada</li>}
+              {results.length === 0 && <li className="muted small">{tr("Nada")}</li>}
               {results.slice(0, 40).map((r) => (
                 <li key={r.it.id} onClick={() => focusOn(r.bid, r.it.id)}>
                   <span className="muted small">{r.board} · {KIND_LABEL[r.it.kind]}</span>
@@ -1200,39 +1200,38 @@ export default function Pizarra({ active }: { active: boolean }) {
       {send !== null && (
         <div className="pz-overlay" onMouseDown={() => setSend(null)}>
           <div className="pz-send island" onMouseDown={(e) => e.stopPropagation()}>
-            <h3>Repartir al equipo</h3>
+            <h3>{tr("Repartir al equipo")}</h3>
             <p className="muted small">
-              Esto es lo que verán, sacado de las tarjetas. Retócalo si quieres: el orquestador lo divide en tareas y el equipo se
-              pone con ellas.
+              {tr("Esto es lo que verán, sacado de las tarjetas. Retócalo si quieres: el orquestador lo divide en tareas y el equipo se pone con ellas.")}
             </p>
             <textarea value={send} onChange={(e) => setSend(e.target.value)} rows={14} onKeyDown={(e) => e.stopPropagation()} />
             <div className="row">
               <button
                 className="ghost"
-                title="Lo escribe en el chat del orquestador, sin enviarlo, para que lo comentéis antes"
+                title={tr("Lo escribe en el chat del orquestador, sin enviarlo, para que lo comentéis antes")}
                 onClick={() => {
-                  api.ptyWrite(CHAT, "\x1b[200~" + "Ideas de la pizarra:\n\n" + send + "\x1b[201~").catch((e) => setError(String(e)));
+                  api.ptyWrite(CHAT, "\x1b[200~" + tr("Ideas de la pizarra:\n\n") + send + "\x1b[201~").catch((e) => setError(String(e)));
                   setSend(null);
                 }}
               >
-                Hablarlo con el orquestador
+                {tr("Hablarlo con el orquestador")}
               </button>
               <div className="spacer" />
               <button className="ghost" onClick={() => setSend(null)}>
-                Cancelar
+                {tr("Cancelar")}
               </button>
               <button
                 className="primary"
                 disabled={!send.trim()}
                 onClick={() => {
                   api
-                    .plan("Desde la pizarra del usuario:\n\n" + send.trim(), null)
+                    .plan(tr("Desde la pizarra del usuario:\n\n") + send.trim(), null)
                     .then(() => setNews(null))
                     .catch((e) => setError(String(e)));
                   setSend(null);
                 }}
               >
-                Repartir
+                {tr("Repartir")}
               </button>
             </div>
           </div>
@@ -1241,7 +1240,7 @@ export default function Pizarra({ active }: { active: boolean }) {
       {news && (
         <div className="pz-news island">
           <span>
-            Claude ha montado <b>«{news.name}»</b>
+            {tr("Claude ha montado")} <b>«{news.name}»</b>
           </span>
           <button
             className="mini"
@@ -1251,7 +1250,7 @@ export default function Pizarra({ active }: { active: boolean }) {
               setNews(null);
             }}
           >
-            Abrir
+            {tr("Abrir")}
           </button>
           <button className="mini ghost" onClick={() => setNews(null)}>
             ×
@@ -1278,12 +1277,12 @@ function GallerySide({ list, add }: { list: Asset[]; add: (a: Asset, shot?: stri
           Assets
         </button>
         <button className={tab === "capturas" ? "on" : ""} onClick={() => setTab("capturas")}>
-          Capturas
+          {tr("Capturas")}
         </button>
       </div>
-      <p className="muted small">Arrastra al lienzo o haz clic para añadir.</p>
+      <p className="muted small">{tr("Arrastra al lienzo o haz clic para añadir.")}</p>
       <div className="pz-side-list pz-scroll">
-        {shown.length === 0 && <p className="muted small">Nada todavía. Genera assets o capturas desde la Galería de Colmena.</p>}
+        {shown.length === 0 && <p className="muted small">{tr("Nada todavía. Genera assets o capturas desde la Galería de Colmena.")}</p>}
         {shown.map((a) =>
           a.tipo === "captura" ? (
             (a.capturas ?? [a.archivo]).map((s) => <SideThumb key={s} a={a} name={s} add={() => add(a, s)} shot={s} />)
@@ -1322,13 +1321,13 @@ function ModelViewer({ glb, from, onClose }: { glb: string; from?: "galeria" | "
       <div className="pz-viewer island" onMouseDown={(e) => e.stopPropagation()}>
         <div className="row">
           <b>{glb}</b>
-          <span className="muted small">Arrastra para girar · rueda para acercar</span>
+          <span className="muted small">{tr("Arrastra para girar · rueda para acercar")}</span>
           <div className="spacer" />
           <button className="mini" onClick={onClose}>
-            Cerrar
+            {tr("Cerrar")}
           </button>
         </div>
-        <Suspense fallback={<p className="muted">Cargando visor…</p>}>{url ? <Visor3D url={url} menu /> : <p className="muted">Cargando modelo…</p>}</Suspense>
+        <Suspense fallback={<p className="muted">{tr("Cargando visor…")}</p>}>{url ? <Visor3D url={url} menu /> : <p className="muted">{tr("Cargando modelo…")}</p>}</Suspense>
       </div>
     </div>
   );

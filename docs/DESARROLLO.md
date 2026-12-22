@@ -85,3 +85,10 @@ imágenes pegadas van a `.colmena/pizarra/`.
   y=0, centrado y con N unidades de lado (nodo raíz en el GLB, sin tocar la malla).
 - **Probar balance**: tarea de Claude que escribe un bot en `tests/bot/`, juega horas simuladas sin ventana y deja
   el informe y propuestas (con valores) en la pizarra, sin tocar el juego.
+
+## Idiomas (0.17.0)
+
+La clave es siempre el texto en español. En la interfaz, `tr("texto")` busca en `src/idioma/en.ts`; en Rust, `txt!("es", "en", …)`,
+`bail_txt!`, `anyhow_txt!` e `idioma::tr("es", "en")` llevan los dos juntos. El idioma se guarda en `idioma`, en la carpeta de
+configuración; la primera vez se toma del sistema. Las instrucciones a los agentes siguen en español, con un aviso de responder en
+inglés (`idioma::prompt_hint`). No uses `tr()` en identificadores internos (`"tareas"`, `"agentes"`).

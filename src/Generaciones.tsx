@@ -1,3 +1,4 @@
+import { tr } from "./idioma";
 import { useEffect, useState } from "react";
 import { api, AssetJob } from "./api";
 
@@ -26,7 +27,7 @@ export function useAssetJobs(enabled: boolean) {
   return jobs;
 }
 
-const KIND = { imagen: "Imagen", "3d": "Modelo 3D" } as const;
+const KIND = { imagen: tr("Imagen"), "3d": tr("Modelo 3D") } as const;
 
 export function jobName(j: AssetJob) {
   return j.ruta ? j.ruta.split("/").pop()! : j.prompt.slice(0, 40) || KIND[j.tipo];
@@ -51,12 +52,12 @@ export function JobsPill({ jobs, onOpen }: { jobs: AssetJob[]; onOpen: () => voi
   if (!jobs.length) return null;
   const pct = Math.round(jobs.reduce((n, j) => n + j.pct, 0) / jobs.length);
   const title = jobs
-    .map((j) => `${KIND[j.tipo]} ${jobName(j)}${j.tarea ? ` (${j.tarea})` : ""}: ${j.pct}% · ${j.fase}`)
+    .map((j) => `${KIND[j.tipo]} ${jobName(j)}${j.tarea ? ` (${j.tarea})` : ""}: ${j.pct}% · ${tr(j.fase)}`)
     .join("\n");
   return (
     <button className="ghost jobs-pill" onClick={onOpen} title={title}>
       <span className="spinner" />
-      {jobs.length === 1 ? `Generando ${KIND[jobs[0].tipo].toLowerCase()}` : `Generando ${jobs.length}`} · {pct}%
+      {jobs.length === 1 ? tr("Generando {0}", KIND[jobs[0].tipo].toLowerCase()) : tr("Generando {0}", jobs.length)} · {pct}%
       <JobBar j={{ ...jobs[0], pct, estado: jobs.every((j) => j.estado === "cola") ? "cola" : "trabajando" }} />
     </button>
   );
@@ -67,16 +68,16 @@ export function JobsList({ jobs }: { jobs: AssetJob[] }) {
   if (!jobs.length) return null;
   return (
     <div className="jobs">
-      <h4 className="label">Generando ahora</h4>
+      <h4 className="label">{tr("Generando ahora")}</h4>
       {jobs.map((j) => (
         <div className="job" key={j.pid + ":" + j.inicio} title={j.prompt}>
-          <span className={"difficulty " + (j.tipo === "3d" ? "d-hard" : "d-easy")}>{j.tipo === "3d" ? "3D" : "Imagen"}</span>
+          <span className={"difficulty " + (j.tipo === "3d" ? "d-hard" : "d-easy")}>{j.tipo === "3d" ? "3D" : tr("Imagen")}</span>
           <code>{jobName(j)}</code>
-          <span className="muted small">{j.tarea === "orquestador" ? "orquestador" : j.tarea ? `tarea ${j.tarea}` : "desde la galería"}</span>
-          <span className="muted small job-phase">{j.fase}</span>
+          <span className="muted small">{j.tarea === "orquestador" ? tr("orquestador") : j.tarea ? tr("tarea {0}", j.tarea) : tr("desde la galería")}</span>
+          <span className="muted small job-phase">{tr(j.fase)}</span>
           <div className="spacer" />
           <span className="small">{j.pct}%</span>
-          <span className="muted small">{j.estado === "cola" ? "en cola" : remaining(j.restante)}</span>
+          <span className="muted small">{j.estado === "cola" ? tr("en cola") : remaining(j.restante)}</span>
           <JobBar j={j} />
         </div>
       ))}
@@ -90,10 +91,10 @@ export function CardJobs({ jobs }: { jobs: AssetJob[] }) {
   return (
     <div className="card-jobs">
       {jobs.map((j) => (
-        <div key={j.pid + ":" + j.inicio} title={`${j.fase}\n${j.prompt}`}>
+        <div key={j.pid + ":" + j.inicio} title={`${tr(j.fase)}\n${j.prompt}`}>
           <span className="small">
-            {j.tipo === "3d" ? "Modelo 3D" : "Imagen"} <code>{jobName(j)}</code> · {j.pct}%
-            {j.estado === "cola" && " · en cola"}
+            {j.tipo === "3d" ? tr("Modelo 3D") : tr("Imagen")} <code>{jobName(j)}</code> · {j.pct}%
+            {j.estado === "cola" && tr(" · en cola")}
           </span>
           <JobBar j={j} />
         </div>

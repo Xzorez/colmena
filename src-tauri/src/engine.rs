@@ -156,7 +156,7 @@ impl Inner {
         self.desktop_at.get_or_insert_with(Instant::now);
     }
     fn dir(&self) -> Result<PathBuf> {
-        self.project.clone().ok_or_else(|| anyhow!("No hay ningún proyecto abierto"))
+        self.project.clone().ok_or_else(|| crate::anyhow_txt!("No hay ningún proyecto abierto", "No project is open"))
     }
     fn save(&self) {
         if let Some(p) = &self.project {
@@ -285,10 +285,10 @@ impl Engine {
     pub fn open_project(self: &Arc<Self>, path: &str) -> Result<Snapshot> {
         let dir = PathBuf::from(path);
         let top = git(&dir, &["rev-parse", "--show-toplevel"])
-            .map_err(|_| anyhow!("Esa carpeta no es un repositorio git"))?;
+            .map_err(|_| crate::anyhow_txt!("Esa carpeta no es un repositorio git", "That folder is not a git repository"))?;
         let top = PathBuf::from(top);
         git(&top, &["rev-parse", "HEAD"])
-            .map_err(|_| anyhow!("El repositorio no tiene ningún commit todavía"))?;
+            .map_err(|_| crate::anyhow_txt!("El repositorio no tiene ningún commit todavía", "The repository has no commits yet"))?;
 
         fs::create_dir_all(top.join(".colmena/worktrees"))?;
         fs::create_dir_all(run_dir(&top))?;
@@ -324,20 +324,20 @@ impl Engine {
         let board_file = top.join(".colmena/board.json");
         let mut board: Board = match fs::read_to_string(&board_file) {
             Ok(s) => serde_json::from_str(&s)
-                .with_context(|| format!("{} está dañado; no lo sobrescribo", board_file.display()))?,
+                .with_context(|| crate::txt!("{} está dañado; no lo sobrescribo", "{} is damaged; I will not overwrite it", board_file.display()))?,
             Err(_) => Board::default(),
         };
         for t in &mut board.tasks {
             match t.status {
                 Status::Running | Status::Waiting => {
                     t.status = Status::Pending;
-                    t.note = "Se reanudará donde lo dejó".into();
+                    t.note = crate::idioma::tr("Se reanudará donde lo dejó", "Will resume where it left off").into();
                 }
                 // Reviews by the user are gone: deliveries that were waiting for one go to landing.
                 Status::Landing | Status::Review => {
                     t.status = Status::Delivered;
                     t.review_reason.clear();
-                    t.note = "En cola para integrar".into();
+                    t.note = crate::idioma::tr("En cola para integrar", "Queued to merge").into();
                 }
                 _ => {}
             }
@@ -359,7 +359,7 @@ impl Engine {
             let _ = fs::write(cfg, top.display().to_string());
         }
         if let Err(err) = self.chat_start(false) {
-            self.lock().log(format!("Orquestador: no se pudo abrir el chat: {err:#}"));
+            self.lock().log(crate::txt!("Orquestador: no se pudo abrir el chat: {err:#}", "Orchestrator: could not open the chat: {err:#}"));
         }
         self.emit();
         Ok(self.snapshot())
@@ -373,7 +373,7 @@ impl Engine {
         let project = self.lock().dir()?;
         let godot = project.join("project.godot").exists();
         self.add_task(
-            "Prueba de balance con un bot".into(),
+            crate::idioma::tr("Prueba de balance con un bot", "Balance test with a bot").into(),
             balance_prompt(godot, &chrono::Local::now().format("%d/%m %H:%M").to_string()),
             vec!["tests/bot/".into()],
             vec![],
@@ -445,7 +445,7 @@ impl Engine {
             let mut k = live.killer;
             let _ = k.kill();
         }
-        i.set_status(id, Status::Cancelled, "Cancelada por ti");
+        i.set_status(id, Status::Cancelled, crate::idioma::tr("Cancelada por ti", "Cancelled by you"));
         i.usage_queue.push(id.to_string());
         i.clear_needs(id);
         let t = i.title(id);
@@ -460,7 +460,7 @@ impl Engine {
         let mut i = self.lock();
         let t = i.task_mut(id).ok_or_else(|| anyhow!("tarea desconocida"))?;
         if !matches!(t.status, Status::Pending | Status::Failed | Status::Cancelled) {
-            bail!("Solo se puede cambiar el agente de una tarea pendiente, fallida o cancelada");
+            crate::bail_txt!("Solo se puede cambiar el agente de una tarea pendiente, fallida o cancelada", "You can only change the agent of a pending, failed or cancelled task");
         }
         if t.agent == agent {
             return Ok(());
@@ -519,7 +519,7 @@ impl Engine {
         let id = id.to_string();
         thread::spawn(move || {
             if let Err(err) = e.deliver(&id) {
-                e.fail(&id, &format!("No se pudo entregar: {err:#}"));
+                e.fail(&id, &crate::txt!("No se pudo entregar: {err:#}", "Could not deliver: {err:#}"));
             }
         });
     }
@@ -543,7 +543,7 @@ impl Engine {
         i.set_status(id, Status::Failed, why);
         i.usage_queue.push(id.to_string());
         let t = i.title(id);
-        i.need(Some(id), "failed", format!("«{t}» ha fallado: {why}"));
+        i.need(Some(id), "failed", crate::txt!("«{t}» ha fallado: {why}", "“{t}” failed: {why}"));
         i.log(format!("Fallida: {t}: {why}"));
         i.chat_note(format!("FALLÓ la tarea {id} «{t}»: {why}. Log: .colmena/run/{id}.log"), true);
         if i.landing.as_deref() == Some(id) {
@@ -561,10 +561,10 @@ impl Engine {
             let mut i = self.lock();
             let p = i.dir()?;
             if i.planning {
-                bail!("El orquestador ya está planificando");
+                crate::bail_txt!("El orquestador ya está planificando", "The orchestrator is already planning");
             }
             i.planning = true;
-            i.log(format!("Orquestador: planificando «{objective}»"));
+            i.log(crate::txt!("Orquestador: planificando «{objective}»", "Orchestrator: planning “{objective}”"));
             let agent = agent.unwrap_or_else(|| i.board.settings.default_agent.clone());
             (p, agent, i.board.settings.clone(), i.board.settings.max_agents.max(2) * 2)
         };
@@ -626,7 +626,7 @@ impl Engine {
                         let prompt = final_review_prompt(&objective, &titles.join("\n"), &model.check_cmd);
                         drop(i);
                         let id = e
-                            .add_task(format!("Revisión final: {}", short(&objective, 60)), prompt, vec![], all, Some("claude".into()))
+                            .add_task(crate::txt!("Revisión final: {}", "Final review: {}", short(&objective, 60)), prompt, vec![], all, Some("claude".into()))
                             .unwrap_or_default();
                         i = e.lock();
                         if let Some(t) = i.task_mut(&id) {
@@ -638,12 +638,12 @@ impl Engine {
                         let _ = fs::remove_file(f);
                     }
                     if !unavailable.is_empty() {
-                        i.log(format!(
-                            "Orquestador: {} no está disponible; sus tareas van a {agent}",
+                        i.log(crate::txt!(
+                            "Orquestador: {} no está disponible; sus tareas van a {agent}", "Orchestrator: {} is not available; its tasks go to {agent}",
                             unavailable.join(", ")
                         ));
                     }
-                    i.log(format!("Orquestador: {} tareas en el tablero", tasks.len()));
+                    i.log(crate::txt!("Orquestador: {} tareas en el tablero", "Orchestrator: {} tasks on the board", tasks.len()));
                     i.chat_note(format!("El planificador repartió «{}» en {} tareas", short(&objective, 100), tasks.len()), false);
                     i.save();
                 }
@@ -653,7 +653,7 @@ impl Engine {
                     if let Some(f) = i.planning_file.take() {
                         let _ = fs::remove_file(f);
                     }
-                    i.need(None, "plan", format!("El orquestador no pudo planificar: {err:#}"));
+                    i.need(None, "plan", crate::txt!("El orquestador no pudo planificar: {err:#}", "The orchestrator could not plan: {err:#}"));
                     i.log(format!("Orquestador: error: {err:#}"));
                     i.chat_note(format!("El planificador NO pudo repartir «{}»: {err:#}", short(&objective, 100)), true);
                 }
@@ -721,7 +721,7 @@ impl Engine {
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .with_context(|| format!("no se pudo lanzar «{prog}» (¿está instalado?)"))?;
+            .with_context(|| crate::txt!("no se pudo lanzar «{prog}» (¿está instalado?)", "could not start “{prog}” (is it installed?)"))?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
@@ -796,16 +796,16 @@ impl Engine {
                         flagged |= i.need(
                             Some(&rid),
                             "provider",
-                            format!("«{t}»: el agente no tiene modelo disponible. Si es Kilo, inicia sesión una vez con «kilo account login»; si es local, revisa el modelo de Ollama en Ajustes."),
+                            crate::txt!("«{t}»: el agente no tiene modelo disponible. Si es Kilo, inicia sesión una vez con «kilo account login»; si es local, revisa el modelo de Ollama en Ajustes.", "“{t}”: the agent has no model available. For Kilo, sign in once with “kilo account login”; for the local agent, check the Ollama model in Settings."),
                         );
                     }
                     if text.contains("trust this folder") {
                         let t = i.title(&rid);
-                        i.set_status(&rid, Status::Waiting, "Pide permiso para trabajar en la carpeta");
+                        i.set_status(&rid, Status::Waiting, crate::idioma::tr("Pide permiso para trabajar en la carpeta", "Asks for permission to work in the folder"));
                         flagged |= i.need(
                             Some(&rid),
                             "trust",
-                            format!("Claude pregunta si confías en este repositorio («{t}»). Respóndele en su terminal: una vez aceptado, vale para todas las tareas."),
+                            crate::txt!("Claude pregunta si confías en este repositorio («{t}»). Respóndele en su terminal: una vez aceptado, vale para todas las tareas.", "Claude asks whether you trust this repository (“{t}”). Answer in its terminal: once accepted, it applies to every task."),
                         );
                     }
                     let s = i.scroll.entry(rid.clone()).or_default();
@@ -847,13 +847,13 @@ impl Engine {
             // A resumed session that dies at once is gone (deleted, other machine): start anew.
             let gone = matches!(i.chat_started, Some((at, true)) if at.elapsed() < Duration::from_secs(8));
             i.chat_started = None;
-            let msg = "\r\n\x1b[2m[Colmena] el orquestador se cerró. Pulsa «Abrir» para volver a hablar con él.\x1b[0m\r\n";
+            let msg = crate::idioma::tr("\r\n\x1b[2m[Colmena] el orquestador se cerró. Pulsa «Abrir» para volver a hablar con él.\x1b[0m\r\n", "\r\n\x1b[2m[Colmena] the orchestrator closed. Click “Open” to talk to it again.\x1b[0m\r\n");
             if !gone {
                 i.scroll.entry(id.to_string()).or_default().push_str(msg);
             }
             drop(i);
             if gone {
-                self.lock().log("Orquestador: la conversación anterior no se pudo recuperar; empiezo una nueva");
+                self.lock().log(crate::idioma::tr("Orquestador: la conversación anterior no se pudo recuperar; empiezo una nueva", "Orchestrator: the previous conversation could not be recovered; starting a new one"));
                 if let Err(err) = self.chat_start(true) {
                     self.lock().log(format!("Orquestador: {err:#}"));
                 }
@@ -863,7 +863,7 @@ impl Engine {
             self.emit();
             return;
         }
-        let msg = format!("\r\n\x1b[2m[Colmena] el agente terminó ({})\x1b[0m\r\n", if ok { "ok" } else { "con error" });
+        let msg = crate::txt!("\r\n\x1b[2m[Colmena] el agente terminó ({})\x1b[0m\r\n", "\r\n\x1b[2m[Colmena] the agent finished ({})\x1b[0m\r\n", if ok { "ok" } else { crate::idioma::tr("con error", "with an error") });
         i.scroll.entry(id.to_string()).or_default().push_str(&msg);
         let status = i.task(id).map(|t| t.status);
         drop(i);
@@ -893,7 +893,7 @@ Reglas:\n\
             branch = t.branch(),
             title = t.title,
             prompt = t.prompt,
-            assets = crate::assets::prompt_hint(),
+            assets = format!("{}{}", crate::assets::prompt_hint(), crate::idioma::prompt_hint()),
         )
     }
 
@@ -910,7 +910,7 @@ Reglas:\n\
                     t.handoff = t.base.is_some();
                 }
                 let title = i.title(id);
-                i.log(format!("{title}: {agent} sigue sin uso disponible; la hace {FALLBACK_AGENT}"));
+                i.log(crate::txt!("{title}: {agent} sigue sin uso disponible; la hace {FALLBACK_AGENT}", "{title}: {agent} still has no usage left; {FALLBACK_AGENT} takes it"));
             }
             let t = i.task(id).cloned().ok_or_else(|| anyhow!("tarea desconocida"))?;
             (i.dir()?, t, i.board.settings.clone())
@@ -1024,7 +1024,7 @@ Reglas:\n\
 
         if commits > 0 || (finished && dirty) {
             if let Err(err) = self.deliver(id) {
-                self.fail(id, &format!("No se pudo entregar: {err:#}"));
+                self.fail(id, &crate::txt!("No se pudo entregar: {err:#}", "Could not deliver: {err:#}"));
             }
             return;
         }
@@ -1036,14 +1036,14 @@ Reglas:\n\
                 let mut k = live.killer;
                 let _ = k.kill();
             }
-            i.set_status(id, Status::Landed, "Sin errores que corregir");
+            i.set_status(id, Status::Landed, crate::idioma::tr("Sin errores que corregir", "No bugs to fix"));
             i.chat_note(format!("OBJETIVO TERMINADO: «{t}» no encontró errores que corregir"), true);
             if i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled)) {
                 i.chat_note("Todas las tareas del tablero están terminadas", true);
             }
             i.usage_queue.push(id.to_string());
             i.clear_needs(id);
-            i.log(format!("{t}: sin errores que corregir"));
+            i.log(crate::txt!("{t}: sin errores que corregir", "{t}: no bugs to fix"));
             i.save();
             drop(i);
             let _ = git(&project, &["worktree", "remove", "--force", &wt.display().to_string()]);
@@ -1063,15 +1063,15 @@ Reglas:\n\
                     return;
                 }
             }
-            self.fail(id, "el agente terminó sin hacer cambios");
+            self.fail(id, crate::idioma::tr("el agente terminó sin hacer cambios", "the agent finished without making changes"));
             return;
         }
-        i.set_status(id, Status::Waiting, "Espera tu respuesta");
+        i.set_status(id, Status::Waiting, crate::idioma::tr("Espera tu respuesta", "Waiting for your answer"));
         if dirty {
-            i.need(Some(id), "stopped", format!("«{t}» se detuvo con cambios sin commit. Respóndele en su terminal o pulsa Entregar."));
+            i.need(Some(id), "stopped", crate::txt!("«{t}» se detuvo con cambios sin commit. Respóndele en su terminal o pulsa Entregar.", "“{t}” stopped with uncommitted changes. Answer in its terminal or click Deliver."));
             i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
         } else {
-            i.need(Some(id), "stopped", format!("«{t}» se detuvo y espera tu respuesta."));
+            i.need(Some(id), "stopped", crate::txt!("«{t}» se detuvo y espera tu respuesta.", "“{t}” stopped and is waiting for your answer."));
             i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
         }
         i.save();
@@ -1096,12 +1096,12 @@ Reglas:\n\
                 Some(why) => {
                     t.status = Status::Review;
                     t.review_reason = why.clone();
-                    t.note = "Espera tu revisión".into();
+                    t.note = crate::idioma::tr("Espera tu revisión", "Waiting for your review").into();
                 }
                 None => {
                     t.status = Status::Delivered;
                     t.review_reason.clear();
-                    t.note = "En cola para integrar".into();
+                    t.note = crate::idioma::tr("En cola para integrar", "Queued to merge").into();
                 }
             }
         }
@@ -1109,7 +1109,7 @@ Reglas:\n\
         i.usage_queue.push(id.to_string());
         match review {
             Some(why) => {
-                i.need(Some(id), "review", format!("«{title}» está entregada pero {why}. Revísala antes de integrarla."));
+                i.need(Some(id), "review", crate::txt!("«{title}» está entregada pero {why}. Revísala antes de integrarla.", "“{title}” is delivered but {why}. Review it before merging."));
                 i.log(format!("Por revisar: {title} ({why})"));
             }
             None => i.log(format!("Entregada: {title}")),
@@ -1160,7 +1160,7 @@ Reglas:\n\
             "--settings".into(),
             settings_file.display().to_string(),
             "--append-system-prompt".into(),
-            format!("{}\n\n{}", chat_prompt(), crate::assets::prompt_hint().trim()),
+            format!("{}\n\n{}\n\n{}", chat_prompt(), crate::assets::prompt_hint().trim(), crate::idioma::prompt_hint().trim()),
         ];
         if resume {
             args.push("--resume".into());
@@ -1176,7 +1176,7 @@ Reglas:\n\
         self.spawn_pty(CHAT, "claude", &args, &[], &project, Some(run.join(format!("{CHAT}.log"))))?;
         let mut i = self.lock();
         i.chat_started = Some((Instant::now(), resume));
-        i.log(if resume { "Orquestador: conversación recuperada" } else { "Orquestador: conversación nueva" });
+        i.log(if resume { crate::idioma::tr("Orquestador: conversación recuperada", "Orchestrator: conversation resumed") } else { crate::idioma::tr("Orquestador: conversación nueva", "Orchestrator: new conversation") });
         drop(i);
         self.emit();
         Ok(())
@@ -1209,13 +1209,13 @@ Reglas:\n\
                         .flatten()
                         .filter_map(|(_, b)| b.get("name").and_then(|n| n.as_str()).map(String::from))
                         .collect();
-                    let what = if names.is_empty() { "tarjetas nuevas".to_string() } else { format!("el tablero «{}»", names.join("», «")) };
+                    let what = if names.is_empty() { crate::idioma::tr("tarjetas nuevas", "new cards").to_string() } else { crate::txt!("el tablero «{}»", "the board “{}”", names.join("», «")) };
                     let mut i = self.lock();
-                    i.log(format!("Pizarra: Claude ha montado {what}"));
+                    i.log(crate::txt!("Pizarra: Claude ha montado {what}", "Whiteboard: Claude has made {what}"));
                     any = true;
                 }
                 Err(err) => {
-                    self.lock().log(format!("Pizarra: no se pudo añadir {}: {err}", f.display()));
+                    self.lock().log(crate::txt!("Pizarra: no se pudo añadir {}: {err}", "Whiteboard: could not add {}: {err}", f.display()));
                     let _ = fs::rename(&f, f.with_extension("json.mal"));
                 }
             }
@@ -1253,7 +1253,7 @@ Reglas:\n\
                         .unwrap_or(true);
                     if old {
                         let _ = fs::rename(&f, f.with_extension("json.mal"));
-                        self.lock().log(format!("Orquestador: {} no es JSON válido; lo ignoro", f.display()));
+                        self.lock().log(crate::txt!("Orquestador: {} no es JSON válido; lo ignoro", "Orchestrator: {} is not valid JSON; ignoring it", f.display()));
                         taken = true;
                     }
                     continue;
@@ -1281,27 +1281,27 @@ Reglas:\n\
                     self.lock().planning_file = None;
                     let _ = fs::remove_file(&keep);
                 }
-                r.map(|_| format!("objetivo enviado al planificador: «{}»", short(&obj, 80)))
+                r.map(|_| crate::txt!("objetivo enviado al planificador: «{}»", "goal sent to the planner: “{}”", short(&obj, 80)))
             } else if let Some(t) = v.get("tarea") {
                 let title = str_of(t, "titulo");
                 let prompt = str_of(t, "instrucciones");
                 let agent = Some(str_of(t, "agente")).filter(|a| !a.is_empty()).or(agent);
                 if title.is_empty() {
-                    Err(anyhow!("la tarea no tiene título"))
+                    Err(crate::anyhow_txt!("la tarea no tiene título", "the task has no title"))
                 } else {
                     let prompt = if prompt.is_empty() { title.clone() } else { prompt };
                     self.add_task(title.clone(), prompt, list_of(t, "archivos"), vec![], agent)
-                        .map(|_| format!("tarea añadida al tablero: «{title}»"))
+                        .map(|_| crate::txt!("tarea añadida al tablero: «{title}»", "task added to the board: “{title}”"))
                 }
             } else {
-                Err(anyhow!("no tiene «objetivo» ni «tarea»"))
+                Err(crate::anyhow_txt!("no tiene «objetivo» ni «tarea»", "it has neither “objetivo” nor “tarea”"))
             };
             let _ = fs::remove_file(&f);
             let mut i = self.lock();
             match result {
-                Ok(what) => i.log(format!("Orquestador: {what}")),
+                Ok(what) => i.log(crate::txt!("Orquestador: {what}", "Orchestrator: {what}")),
                 Err(err) => {
-                    i.need(None, "inbox", format!("El orquestador mandó trabajo que no pude usar: {err:#}"));
+                    i.need(None, "inbox", crate::txt!("El orquestador mandó trabajo que no pude usar: {err:#}", "The orchestrator sent work I could not use: {err:#}"));
                 }
             }
             taken = true;
@@ -1375,7 +1375,7 @@ Reglas:\n\
         let body = desktop_body(&news);
         thread::spawn(move || {
             let out = Command::new("notify-send")
-                .args(["-a", "Colmena", "-i", "colmena", "-A", "abrir=Abrir Colmena", "--wait"])
+                .args(["-a", "Colmena", "-i", "colmena", "-A", crate::idioma::tr("abrir=Abrir Colmena", "abrir=Open Colmena"), "--wait"])
                 .arg(format!("Colmena · {project}"))
                 .arg(body)
                 .stdin(Stdio::null())
@@ -1476,15 +1476,15 @@ Reglas:\n\
                     match ev.as_str() {
                         "stop" if matches!(status, Some(Status::Running | Status::Waiting)) => stops.push(id.clone()),
                         "notify" if status == Some(Status::Running) => {
-                            i.set_status(&id, Status::Waiting, "Pide tu atención");
-                            i.need(Some(&id), "attention", format!("«{title}» pide tu atención (permiso o pregunta)."));
+                            i.set_status(&id, Status::Waiting, crate::idioma::tr("Pide tu atención", "Needs your attention"));
+                            i.need(Some(&id), "attention", crate::txt!("«{title}» pide tu atención (permiso o pregunta).", "“{title}” needs your attention (permission or question)."));
                             changed = true;
                         }
                         _ => {}
                     }
                 }
                 if idle && status == Some(Status::Running) {
-                    i.need(Some(&id), "idle", format!("«{title}» lleva {IDLE_SECS} s sin actividad; puede estar esperándote."));
+                    i.need(Some(&id), "idle", crate::txt!("«{title}» lleva {IDLE_SECS} s sin actividad; puede estar esperándote.", "“{title}” has been idle for {IDLE_SECS} s; it may be waiting for you."));
                     changed = true;
                 }
             }
@@ -1527,10 +1527,10 @@ Reglas:\n\
                             let _ = k.kill();
                         }
                         let t = i.title(&id);
-                        i.log(format!("{t}: el agente ya había hecho commit y se quedó parado; Colmena lo cierra y entrega"));
+                        i.log(crate::txt!("{t}: el agente ya había hecho commit y se quedó parado; Colmena lo cierra y entrega", "{t}: the agent had already committed and got stuck; Colmena closes it and delivers"));
                     }
                     if let Err(err) = self.deliver(&id) {
-                        self.fail(&id, &format!("No se pudo entregar: {err:#}"));
+                        self.fail(&id, &crate::txt!("No se pudo entregar: {err:#}", "Could not deliver: {err:#}"));
                     }
                     changed = true;
                 }
@@ -1570,7 +1570,7 @@ Reglas:\n\
                 t.agent = FALLBACK_AGENT.into();
                 t.handoff = t.base.is_some();
                 t.status = Status::Pending;
-                t.note = format!("{agent} sin uso disponible: sigue {FALLBACK_AGENT}");
+                t.note = crate::txt!("{agent} sin uso disponible: sigue {FALLBACK_AGENT}", "{agent} has no usage left: {FALLBACK_AGENT} continues");
                 moved.push(format!("«{}»", t.title));
             }
             i.clear_needs(id);
@@ -1579,14 +1579,16 @@ Reglas:\n\
             "opencode" => "OpenCode",
             "kilo" => "Kilo",
             "codex" => "Codex",
-            "local" => "El modelo local",
+            "local" => crate::idioma::tr("El modelo local", "The local model"),
             other => other,
         };
         let hours = AGENT_OUT_SECS / 3600;
-        let msg = format!(
+        let msg = crate::txt!(
             "{name} se ha quedado sin uso disponible ({why}). {} {} a Claude, que sigue desde lo que ya había hecho. \
 Colmena no usará {name} durante {hours} h.",
-            if moved.len() == 1 { "Paso" } else { "Paso estas tareas" },
+            "{name} has run out of usage ({why}). {} {} to Claude, which continues from what was already done. \
+Colmena will not use {name} for {hours} h.",
+            if moved.len() == 1 { crate::idioma::tr("Paso", "Handing") } else { crate::idioma::tr("Paso estas tareas", "Handing these tasks") },
             moved.join(", ")
         );
         i.log(msg.clone());
@@ -1641,7 +1643,7 @@ Colmena no usará {name} durante {hours} h.",
             let i = self.lock();
             (i.dir()?, i.task(id).cloned().ok_or_else(|| anyhow!("tarea desconocida"))?)
         };
-        let base = task.base.clone().ok_or_else(|| anyhow!("la tarea no tiene rama todavía"))?;
+        let base = task.base.clone().ok_or_else(|| crate::anyhow_txt!("la tarea no tiene rama todavía", "the task has no branch yet"))?;
         let stat = git(&project, &["diff", "--stat", &base, &task.branch()])?;
         let mut diff = git(&project, &["diff", &base, &task.branch()])?;
         if diff.len() > 600_000 {
@@ -1650,7 +1652,7 @@ Colmena no usará {name} durante {hours} h.",
                 cut -= 1;
             }
             diff.truncate(cut);
-            diff.push_str("\n… (diff recortado)");
+            diff.push_str(crate::idioma::tr("\n… (diff recortado)", "\n… (diff cut short)"));
         }
         Ok(format!("{stat}\n\n{diff}"))
     }
@@ -1663,11 +1665,11 @@ Colmena no usará {name} durante {hours} h.",
         if let Some(t) = i.task_mut(id) {
             t.status = Status::Delivered;
             t.delivered_at = now();
-            t.note = "Aprobada; en cola para integrar".into();
+            t.note = crate::idioma::tr("Aprobada; en cola para integrar", "Approved; queued to merge").into();
         }
         i.clear_needs(id);
         let t = i.title(id);
-        i.log(format!("Aprobada por ti: {t}"));
+        i.log(crate::txt!("Aprobada por ti: {t}", "Approved by you: {t}"));
         i.save();
         drop(i);
         self.emit();
@@ -1688,7 +1690,7 @@ Colmena no usará {name} durante {hours} h.",
         let msg = format!(
             "Colmena: el usuario revisó tu entrega «{title}» y pide cambios: {comment} Haz los cambios y vuelve a hacer commit de todo cuando termines."
         );
-        self.resume_with(id, msg, "Cambios pedidos en la revisión");
+        self.resume_with(id, msg, crate::idioma::tr("Cambios pedidos en la revisión", "Changes requested in the review"));
     }
 
     /// Wakes a task's agent with a message: typed into its terminal if it is still
@@ -1719,7 +1721,7 @@ Colmena no usará {name} durante {hours} h.",
     pub fn set_paused(&self, paused: bool) {
         let mut i = self.lock();
         i.board.paused = paused;
-        i.log(if paused { "En pausa: no arrancará ninguna tarea nueva" } else { "Reanudado" });
+        i.log(if paused { crate::idioma::tr("En pausa: no arrancará ninguna tarea nueva", "Paused: no new task will start") } else { crate::idioma::tr("Reanudado", "Resumed") });
         i.save();
         drop(i);
         self.emit();
@@ -1735,19 +1737,19 @@ Colmena no usará {name} durante {hours} h.",
     ) -> Result<()> {
         use chrono::{Local, NaiveTime, TimeZone};
         let objectives: Vec<String> = objectives.into_iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
-        let time = NaiveTime::parse_from_str(until.trim(), "%H:%M").map_err(|_| anyhow!("Hora no válida: usa HH:MM"))?;
+        let time = NaiveTime::parse_from_str(until.trim(), "%H:%M").map_err(|_| crate::anyhow_txt!("Hora no válida: usa HH:MM", "Invalid time: use HH:MM"))?;
         let now_l = Local::now();
         let mut end = Local
             .from_local_datetime(&now_l.date_naive().and_time(time))
             .earliest()
-            .ok_or_else(|| anyhow!("Hora no válida"))?;
+            .ok_or_else(|| crate::anyhow_txt!("Hora no válida", "Invalid time"))?;
         if end <= now_l {
             end += chrono::Duration::days(1);
         }
         let mut i = self.lock();
         i.dir()?;
         if i.board.night.is_some() {
-            bail!("Ya hay un turno de noche en marcha");
+            crate::bail_txt!("Ya hay un turno de noche en marcha", "A night shift is already running");
         }
         let start_cost = i.total_cost();
         i.board.night = Some(Night {
@@ -1762,8 +1764,8 @@ Colmena no usará {name} durante {hours} h.",
             tasks: vec![],
         });
         i.board.paused = false;
-        i.log(format!(
-            "Turno de noche hasta las {}: {} objetivo(s)",
+        i.log(crate::txt!(
+            "Turno de noche hasta las {}: {} objetivo(s)", "Night shift until {}: {} goal(s)",
             end.format("%H:%M"),
             objectives.len()
         ));
@@ -1774,7 +1776,7 @@ Colmena no usará {name} durante {hours} h.",
     }
 
     pub fn night_stop(self: &Arc<Self>) {
-        self.end_night("lo terminaste tú");
+        self.end_night(crate::idioma::tr("lo terminaste tú", "you ended it"));
     }
 
     fn night_tick(self: &Arc<Self>) {
@@ -1797,15 +1799,15 @@ Colmena no usará {name} durante {hours} h.",
             let more_objectives = n.planned < n.objectives.len();
             let room = n.max_tasks == 0 || (n.tasks.len() as u32) < n.max_tasks;
             if now() >= n.until {
-                Step::End("llegó la hora de parar")
+                Step::End(crate::idioma::tr("llegó la hora de parar", "it was time to stop"))
             } else if n.max_cost > 0.0 && spent >= n.max_cost {
-                Step::End("se alcanzó el presupuesto")
+                Step::End(crate::idioma::tr("se alcanzó el presupuesto", "the budget was reached"))
             } else if !planning && more_objectives && room {
                 let o = n.objectives[n.planned].clone();
                 n.planned += 1;
                 Step::Plan(o, n.agent.clone())
             } else if !planning && !busy && (!more_objectives || !room) {
-                Step::End("no queda trabajo que pueda hacer sin ti")
+                Step::End(crate::idioma::tr("no queda trabajo que pueda hacer sin ti", "there is no work left that can be done without you"))
             } else {
                 Step::Nothing
             }
@@ -1814,7 +1816,7 @@ Colmena no usará {name} durante {hours} h.",
             Step::Nothing => {}
             Step::Plan(objective, agent) => {
                 if let Err(err) = self.plan(objective, Some(agent)) {
-                    self.lock().log(format!("Turno de noche: {err:#}"));
+                    self.lock().log(crate::txt!("Turno de noche: {err:#}", "Night shift: {err:#}"));
                 }
             }
             Step::End(why) => self.end_night(why),
@@ -1844,10 +1846,10 @@ Colmena no usará {name} durante {hours} h.",
                     let mut k = live.killer;
                     let _ = k.kill();
                 }
-                i.set_status(id, Status::Pending, "Parada al acabar la noche; seguirá al reanudar");
+                i.set_status(id, Status::Pending, crate::idioma::tr("Parada al acabar la noche; seguirá al reanudar", "Stopped when the night ended; will continue when resumed"));
             }
             let report = night_report(&i.board.tasks, &night, why, i.total_cost() - night.start_cost);
-            i.log(format!("Fin del turno de noche: {why}"));
+            i.log(crate::txt!("Fin del turno de noche: {why}", "Night shift over: {why}"));
             (i.project.clone(), report)
         };
         if let Some(p) = project {
@@ -1857,7 +1859,7 @@ Colmena no usará {name} durante {hours} h.",
             if fs::write(&file, report).is_ok() {
                 let mut i = self.lock();
                 i.board.unread_report = Some(file.display().to_string());
-                i.need(None, "report", "El turno de noche ha terminado: tienes el informe listo.".into());
+                i.need(None, "report", crate::idioma::tr("El turno de noche ha terminado: tienes el informe listo.", "The night shift is over: your report is ready.").into());
             }
         }
         self.lock().save();
@@ -1878,7 +1880,7 @@ Colmena no usará {name} durante {hours} h.",
         let p = self.lock().dir()?;
         let path = PathBuf::from(path);
         if !path.starts_with(p.join(".colmena/reports")) {
-            bail!("Ese informe no es de este proyecto");
+            crate::bail_txt!("Ese informe no es de este proyecto", "That report is not from this project");
         }
         let text = fs::read_to_string(&path)?;
         let mut i = self.lock();
@@ -1930,7 +1932,7 @@ Colmena no usará {name} durante {hours} h.",
                 active += 1;
             }
             for id in &picked {
-                i.set_status(id, Status::Running, "Arrancando…");
+                i.set_status(id, Status::Running, crate::idioma::tr("Arrancando…", "Starting…"));
             }
             picked
         };
@@ -1960,7 +1962,7 @@ Colmena no usará {name} durante {hours} h.",
         };
         if git::is_dirty(&project, false).unwrap_or(true) {
             let mut i = self.lock();
-            if i.need(None, "dirty", "Tu copia de trabajo tiene cambios sin commit: haz commit o stash para que Colmena pueda integrar las entregas.".into()) {
+            if i.need(None, "dirty", crate::idioma::tr("Tu copia de trabajo tiene cambios sin commit: haz commit o stash para que Colmena pueda integrar las entregas.", "Your working copy has uncommitted changes: commit or stash them so Colmena can merge the deliveries.").into()) {
                 drop(i);
                 self.emit();
             }
@@ -1983,7 +1985,7 @@ Colmena no usará {name} durante {hours} h.",
                 return;
             };
             i.landing = Some(id.clone());
-            i.set_status(&id, Status::Landing, "Integrando…");
+            i.set_status(&id, Status::Landing, crate::idioma::tr("Integrando…", "Merging…"));
             id
         };
         self.emit();
@@ -2010,20 +2012,20 @@ Colmena no usará {name} durante {hours} h.",
             if err.contains("would be overwritten") || err.contains("sobrescrit") {
                 let mut i = self.lock();
                 i.landing = None;
-                i.set_status(id, Status::Delivered, "Esperando a que tu copia de trabajo esté limpia");
-                i.need(Some(id), "dirty", format!("No se puede integrar «{}»: tienes archivos locales que se sobrescribirían.", task.title));
+                i.set_status(id, Status::Delivered, crate::idioma::tr("Esperando a que tu copia de trabajo esté limpia", "Waiting for your working copy to be clean"));
+                i.need(Some(id), "dirty", crate::txt!("No se puede integrar «{}»: tienes archivos locales que se sobrescribirían.", "Cannot merge “{}”: you have local files that would be overwritten.", task.title));
                 drop(i);
                 self.emit();
                 return;
             }
-            self.send_back(id, &main, "hubo un conflicto al integrarla en la rama principal", &err);
+            self.send_back(id, &main, crate::idioma::tr("hubo un conflicto al integrarla en la rama principal", "there was a conflict when merging it into the main branch"), &err);
             return;
         }
 
         if !check.trim().is_empty() {
             {
                 let mut i = self.lock();
-                i.set_status(id, Status::Landing, "Ejecutando la comprobación…");
+                i.set_status(id, Status::Landing, crate::idioma::tr("Ejecutando la comprobación…", "Running the check…"));
             }
             self.emit();
             let out = Command::new("sh")
@@ -2042,9 +2044,9 @@ Colmena no usará {name} durante {hours} h.",
                 let reverted = git(project, &["revert", "-m", "1", "--no-edit", "HEAD"]);
                 if let Err(err) = reverted {
                     let mut i = self.lock();
-                    i.need(None, "revert", format!("No se pudo revertir la integración de «{}»: {err:#}", task.title));
+                    i.need(None, "revert", crate::txt!("No se pudo revertir la integración de «{}»: {err:#}", "Could not revert the merge of “{}”: {err:#}", task.title));
                 }
-                self.send_back(id, &main, "la comprobación falló tras integrarla (Colmena revirtió la integración)", &tail(&strip_ansi(&text), 6000));
+                self.send_back(id, &main, crate::idioma::tr("la comprobación falló tras integrarla (Colmena revirtió la integración)", "the check failed after merging it (Colmena reverted the merge)"), &tail(&strip_ansi(&text), 6000));
                 return;
             }
         }
@@ -2076,7 +2078,7 @@ Colmena no usará {name} durante {hours} h.",
         self.emit();
         // A history of how the game looks, one set per landing.
         if capture {
-            let _ = self.capture(&format!("Tras integrar «{}»", task.title));
+            let _ = self.capture(&crate::txt!("Tras integrar «{}»", "After merging “{}”", task.title));
         }
         self.maybe_install(project, false);
     }
@@ -2098,22 +2100,22 @@ Colmena no usará {name} durante {hours} h.",
         let mut checked = vec![];
         for j in jobs {
             if j.prompt.trim().is_empty() {
-                bail!("Describe qué quieres generar");
+                crate::bail_txt!("Describe qué quieres generar", "Describe what you want to generate");
             }
             let target = if j.path.trim().is_empty() { None } else { Some(crate::assets::check_target(&j.path, ext)?) };
             checked.push((j.prompt.trim().to_string(), target, j.tag));
         }
         if checked.is_empty() {
-            bail!("No hay nada que generar");
+            crate::bail_txt!("No hay nada que generar", "There is nothing to generate");
         }
         let kind = if kind == "3d" { "3d" } else { "imagen" }.to_string();
         {
             let mut i = self.lock();
             i.assets_running += checked.len() as u32;
             i.log(if checked.len() == 1 {
-                format!("Assets: generando {}…", checked[0].1.as_deref().unwrap_or("para la galería"))
+                crate::txt!("Assets: generando {}…", "Assets: generating {}…", checked[0].1.as_deref().unwrap_or(crate::idioma::tr("para la galería", "for the gallery")))
             } else {
-                format!("Assets: generando un lote de {}…", checked.len())
+                crate::txt!("Assets: generando un lote de {}…", "Assets: generating a batch of {}…", checked.len())
             });
         }
         self.emit();
@@ -2148,8 +2150,8 @@ Colmena no usará {name} durante {hours} h.",
                         ok.push(name);
                     }
                     Err(err) => {
-                        i.need(None, "asset", format!("No se pudo generar {name}: {err}"));
-                        i.log(format!("Assets: falló {name}"));
+                        i.need(None, "asset", crate::txt!("No se pudo generar {name}: {err}", "Could not generate {name}: {err}"));
+                        i.log(crate::txt!("Assets: falló {name}", "Assets: {name} failed"));
                         failed.push(name);
                     }
                 }
@@ -2160,7 +2162,7 @@ Colmena no usará {name} durante {hours} h.",
                 let mut i = e.lock();
                 i.chat_note(format!("El usuario generó desde Colmena: {}", ok.join(", ")), false);
                 if ok.len() + failed.len() > 1 {
-                    i.notify(format!("Lote de assets terminado: {} listos{}", ok.len(), if failed.is_empty() { String::new() } else { format!(", {} fallaron", failed.len()) }));
+                    i.notify(crate::txt!("Lote de assets terminado: {} listos{}", "Asset batch finished: {} ready{}", ok.len(), if failed.is_empty() { String::new() } else { crate::txt!(", {} fallaron", ", {} failed", failed.len()) }));
                 }
             }
         });
@@ -2171,7 +2173,7 @@ Colmena no usará {name} durante {hours} h.",
     pub fn capture(self: &Arc<Self>, note: &str) -> Result<()> {
         let project = self.lock().dir()?;
         if !crate::assets::can_capture(&project) {
-            bail!("Las capturas solo funcionan en proyectos de Godot, y necesitan gamescope");
+            crate::bail_txt!("Las capturas solo funcionan en proyectos de Godot, y necesitan gamescope", "Screenshots only work in Godot projects, and need gamescope");
         }
         {
             let mut i = self.lock();
@@ -2188,10 +2190,10 @@ Colmena no usará {name} durante {hours} h.",
                 Ok(o) if o.status.success() => {
                     let text = String::from_utf8_lossy(&o.stdout).into_owned();
                     let errors = !text.contains("no escribió errores");
-                    i.log(format!("Capturas: {note}{}", if errors { " (el juego escribió errores)" } else { "" }));
+                    i.log(crate::txt!("Capturas: {note}{}", "Screenshots: {note}{}", if errors { crate::idioma::tr(" (el juego escribió errores)", " (the game wrote errors)") } else { "" }));
                 }
                 Ok(o) => {
-                    i.log(format!("Capturas: no se pudieron sacar: {}", tail(&String::from_utf8_lossy(&o.stderr), 300)));
+                    i.log(crate::txt!("Capturas: no se pudieron sacar: {}", "Screenshots: could not take them: {}", tail(&String::from_utf8_lossy(&o.stderr), 300)));
                 }
                 Err(err) => i.log(format!("Capturas: {err}")),
             }
@@ -2232,7 +2234,7 @@ Colmena no usará {name} durante {hours} h.",
     pub fn set_asset_style(&self, text: &str) -> Result<()> {
         let mut i = self.lock();
         crate::assets::set_style(&i.dir()?, text)?;
-        i.log("Assets: estilo del proyecto guardado");
+        i.log(crate::idioma::tr("Assets: estilo del proyecto guardado", "Assets: project style saved"));
         Ok(())
     }
 
@@ -2247,10 +2249,10 @@ Colmena no usará {name} durante {hours} h.",
         let mut i = self.lock();
         let project = i.dir()?;
         if i.play.is_some() {
-            bail!("El juego ya está abierto");
+            crate::bail_txt!("El juego ya está abierto", "The game is already open");
         }
         let cmd = play_command(&project, &i.board.settings)
-            .ok_or_else(|| anyhow!("No sé cómo abrir este proyecto: pon el comando en Ajustes → «Comando para jugar»"))?;
+            .ok_or_else(|| crate::anyhow_txt!("No sé cómo abrir este proyecto: pon el comando en Ajustes → «Comando para jugar»", "I do not know how to open this project: set the command in Settings → “Play command”"))?;
         let log = fs::File::create(run_dir(&project).join("jugar.log"))?;
         use std::os::unix::process::CommandExt;
         let child = Command::new("sh")
@@ -2261,7 +2263,7 @@ Colmena no usará {name} durante {hours} h.",
             .stderr(log)
             .process_group(0)
             .spawn()
-            .with_context(|| format!("no se pudo ejecutar «{cmd}»"))?;
+            .with_context(|| crate::txt!("no se pudo ejecutar «{cmd}»", "could not run “{cmd}”"))?;
         i.play = Some(child);
         i.log(format!("Jugar: {cmd}"));
         drop(i);
@@ -2291,7 +2293,7 @@ Colmena no usará {name} durante {hours} h.",
         if ended {
             let code = i.play.take().and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
             if code.is_some_and(|c| c != 0) {
-                i.log(format!("Jugar: el juego terminó con error ({}); mira .colmena/run/jugar.log", code.unwrap_or(-1)));
+                i.log(crate::txt!("Jugar: el juego terminó con error ({}); mira .colmena/run/jugar.log", "Play: the game ended with an error ({}); see .colmena/run/jugar.log", code.unwrap_or(-1)));
             }
         }
         ended
@@ -2325,14 +2327,14 @@ Colmena no usará {name} durante {hours} h.",
                 "sh ./instalar.sh".to_string()
             } else {
                 i.board.installed_head = head;
-                i.log("Todo integrado. No hay instalar.sh ni comando de instalación: no se instala nada");
+                i.log(crate::idioma::tr("Todo integrado. No hay instalar.sh ni comando de instalación: no se instala nada", "Everything merged. There is no instalar.sh or install command: nothing to install"));
                 i.save();
                 drop(i);
                 self.emit();
                 return;
             };
             i.board.installed_head = head;
-            i.log(format!("Todo integrado: instalando ({cmd})…"));
+            i.log(crate::txt!("Todo integrado: instalando ({cmd})…", "Everything merged: installing ({cmd})…"));
             i.save();
             cmd
         };
@@ -2358,9 +2360,9 @@ Colmena no usará {name} durante {hours} h.",
                 i.board.installed_head.clear();
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
                 let why = tail(&strip_ansi(&text), 400);
-                i.log(format!("Instalación aplazada: {name} (se reintenta cada {} min)", INSTALL_RETRY.as_secs() / 60));
-                let msg = format!(
-                    "La instalación de {name} quedó APLAZADA, no se ha instalado nada. Colmena la reintentará sola cada {} min.\n{why}",
+                i.log(crate::txt!("Instalación aplazada: {name} (se reintenta cada {} min)", "Installation postponed: {name} (retrying every {} min)", INSTALL_RETRY.as_secs() / 60));
+                let msg = crate::txt!(
+                    "La instalación de {name} quedó APLAZADA, no se ha instalado nada. Colmena la reintentará sola cada {} min.\n{why}", "The installation of {name} was POSTPONED, nothing was installed. Colmena will retry it every {} min.\n{why}",
                     INSTALL_RETRY.as_secs() / 60
                 );
                 if i.need(None, "install_wait", msg.clone()) {
@@ -2392,16 +2394,16 @@ Colmena no usará {name} durante {hours} h.",
                 i.log(format!("Instalado: {name}"));
                 i.chat_note(format!("Colmena instaló {name} con lo último integrado"), false);
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
-                i.need(None, "installed", format!("{name} está instalado con lo último que hizo el equipo."));
-                notify(&format!("{name} instalado"), "El equipo terminó y Colmena lo ha instalado.");
+                i.need(None, "installed", crate::txt!("{name} está instalado con lo último que hizo el equipo.", "{name} is installed with the team's latest work."));
+                notify(&crate::txt!("{name} instalado", "{name} installed"), crate::idioma::tr("El equipo terminó y Colmena lo ha instalado.", "The team finished and Colmena has installed it."));
             } else {
                 // Let the next landing try again.
                 i.board.installed_head.clear();
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
-                i.log(format!("Falló la instalación de {name}"));
+                i.log(crate::txt!("Falló la instalación de {name}", "The installation of {name} failed"));
                 i.chat_note(format!("FALLÓ la instalación de {name}:\n{}", tail(&strip_ansi(&text), 800)), true);
-                i.need(None, "install", format!("No se pudo instalar {name}:\n{}", tail(&strip_ansi(&text), 1500)));
-                notify(&format!("No se pudo instalar {name}"), "Mira el aviso en Colmena.");
+                i.need(None, "install", crate::txt!("No se pudo instalar {name}:\n{}", "Could not install {name}:\n{}", tail(&strip_ansi(&text), 1500)));
+                notify(&crate::txt!("No se pudo instalar {name}", "Could not install {name}"), crate::idioma::tr("Mira el aviso en Colmena.", "See the notice in Colmena."));
             }
             i.save();
             drop(i);
@@ -2438,13 +2440,16 @@ Colmena no usará {name} durante {hours} h.",
 }
 
 fn money(v: f64) -> String {
+    if crate::idioma::english() {
+        return format!("${:.2}", v.max(0.0));
+    }
     format!("{:.2} $", v.max(0.0)).replace('.', ",")
 }
 
 fn fmt_ms(ms: u64) -> String {
     let m = ms / 60_000;
     if m == 0 {
-        return "menos de 1 min".into();
+        return crate::idioma::tr("menos de 1 min", "less than 1 min").into();
     }
     if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") }
 }
@@ -2455,8 +2460,8 @@ fn night_report(tasks: &[Task], n: &Night, why: &str, spent: f64) -> String {
     let mine: Vec<&Task> = tasks.iter().filter(|t| n.tasks.contains(&t.id)).collect();
     let tokens: u64 = mine.iter().map(|t| t.usage.input + t.usage.output + t.usage.cache_read + t.usage.cache_write).sum();
     let work: u64 = mine.iter().map(|t| t.active_ms).sum();
-    let mut out = format!(
-        "# Informe de la noche · {}\n\nDe {} a {} · Terminó porque {why}.\n\nCoste (equivalente API): {} · {} tokens · {} de trabajo de agentes\n",
+    let mut out = crate::txt!(
+        "# Informe de la noche · {}\n\nDe {} a {} · Terminó porque {why}.\n\nCoste (equivalente API): {} · {} tokens · {} de trabajo de agentes\n", "# Night report · {}\n\nFrom {} to {} · Ended because {why}.\n\nCost (API equivalent): {} · {} tokens · {} of agent work\n",
         Local::now().format("%d/%m/%Y"),
         fmt(n.started_at),
         fmt(now()),
@@ -2474,19 +2479,19 @@ fn night_report(tasks: &[Task], n: &Night, why: &str, spent: f64) -> String {
         }
     };
     let cost = |t: &Task| format!("{} · {}", money(t.usage.cost), fmt_ms(t.active_ms));
-    section(&mut out, "Integradas", mine.iter().filter(|t| t.status == Status::Landed).collect(), &cost);
-    section(&mut out, "Esperan tu revisión", mine.iter().filter(|t| t.status == Status::Review).collect(), &|t: &Task| t.review_reason.clone());
-    section(&mut out, "Te esperan", mine.iter().filter(|t| t.status == Status::Waiting).collect(), &|t: &Task| t.note.clone());
-    section(&mut out, "Fallidas", mine.iter().filter(|t| t.status == Status::Failed).collect(), &|t: &Task| t.note.clone());
+    section(&mut out, crate::idioma::tr("Integradas", "Merged"), mine.iter().filter(|t| t.status == Status::Landed).collect(), &cost);
+    section(&mut out, crate::idioma::tr("Esperan tu revisión", "Waiting for your review"), mine.iter().filter(|t| t.status == Status::Review).collect(), &|t: &Task| t.review_reason.clone());
+    section(&mut out, crate::idioma::tr("Te esperan", "Waiting for you"), mine.iter().filter(|t| t.status == Status::Waiting).collect(), &|t: &Task| t.note.clone());
+    section(&mut out, crate::idioma::tr("Fallidas", "Failed"), mine.iter().filter(|t| t.status == Status::Failed).collect(), &|t: &Task| t.note.clone());
     section(
         &mut out,
-        "Sin terminar",
+        crate::idioma::tr("Sin terminar", "Unfinished"),
         mine.iter().filter(|t| matches!(t.status, Status::Pending | Status::Running | Status::Delivered | Status::Landing)).collect(),
         &|t: &Task| t.note.clone(),
     );
-    out.push_str("\n## Objetivos\n\n");
+    out.push_str(crate::idioma::tr("\n## Objetivos\n\n", "\n## Goals\n\n"));
     for (k, o) in n.objectives.iter().enumerate() {
-        let mark = if k < n.planned { "repartido" } else { "no se llegó a empezar" };
+        let mark = if k < n.planned { crate::idioma::tr("repartido", "handed out") } else { crate::idioma::tr("no se llegó a empezar", "never started") };
         out.push_str(&format!("{}. {o} ({mark})\n", k + 1));
     }
     out
@@ -2526,7 +2531,7 @@ fn resolve_ignored_conflicts(project: &Path, msg: &str) -> Result<()> {
     let list = git(project, &["diff", "--name-only", "--diff-filter=U"])?;
     let files: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if files.is_empty() {
-        bail!("sin conflictos que resolver");
+        crate::bail_txt!("sin conflictos que resolver", "no conflicts to resolve");
     }
     for f in &files {
         let ignored = Command::new("git")
@@ -2536,7 +2541,7 @@ fn resolve_ignored_conflicts(project: &Path, msg: &str) -> Result<()> {
             .map(|s| s.success())
             .unwrap_or(false);
         if !ignored {
-            bail!("conflicto real en {f}");
+            crate::bail_txt!("conflicto real en {f}", "real conflict in {f}");
         }
     }
     let mut args = vec!["rm", "-q", "--cached", "--ignore-unmatch", "--"];
@@ -2706,6 +2711,7 @@ struct Plan {
 fn run_planner(project: &Path, objective: &str, agent: &str, settings: &Settings, max: usize) -> Result<Vec<PlannedTask>> {
     let memory = fs::read_to_string(memory_path(project)).unwrap_or_default();
     let assets = crate::assets::planner_rule();
+    let idioma = crate::idioma::prompt_hint();
     let prompt = format!(
         "Eres el orquestador de un equipo de agentes de programación que trabajan en paralelo, cada uno en su propia \
 rama git y su propia copia del repositorio. Explora el repositorio lo justo para entenderlo (no modifiques nada) y \
@@ -2725,7 +2731,7 @@ capturas o documentos, que cada una use su propio archivo o subcarpeta (p. ej. d
 \"medium\" para trabajo concreto pero con algo de lógica (un componente, un endpoint, adaptar algo que ya existe); \
 \"hard\" para lo que exige criterio (arquitectura, bugs difíciles, cambios en muchos archivos, seguridad, concurrencia, \
 o cualquier cosa ambigua). Si dudas, sube un nivel.\n\
-{assets}\n\
+{assets}\n{idioma}\
 Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
 {{\"tasks\":[{{\"id\":\"t1\",\"title\":\"título corto\",\"prompt\":\"instrucciones detalladas\",\"files\":[\"src/a.ts\"],\"deps\":[],\"difficulty\":\"medium\"}}]}}"
     );
@@ -2737,7 +2743,7 @@ Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
             .current_dir(project)
             .stdin(Stdio::null())
             .output()
-            .with_context(|| format!("no se pudo lanzar {}", cmd.prog))?,
+            .with_context(|| crate::txt!("no se pudo lanzar {}", "could not start {}", cmd.prog))?,
         None => {
             let mut child = Command::new("claude")
                 .args(["-p", "--output-format", "text", "--allowedTools", "Read,Glob,Grep,LS"])
@@ -2746,7 +2752,7 @@ Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .context("no se pudo lanzar claude")?;
+                .context(crate::idioma::tr("no se pudo lanzar claude", "could not start claude"))?;
             child.stdin.take().unwrap().write_all(prompt.as_bytes())?;
             child.wait_with_output()?
         }
@@ -2762,9 +2768,9 @@ Responde SOLO con JSON, sin texto alrededor, con esta forma:\n\
         .find_map(|start| {
             serde_json::Deserializer::from_str(&text[start..]).into_iter::<Plan>().next()?.ok()
         })
-        .ok_or_else(|| anyhow!("la respuesta no contiene un plan válido: {}", tail(&text, 400)))?;
+        .ok_or_else(|| crate::anyhow_txt!("la respuesta no contiene un plan válido: {}", "the answer does not contain a valid plan: {}", tail(&text, 400)))?;
     if plan.tasks.is_empty() {
-        bail!("el plan no tiene tareas");
+        crate::bail_txt!("el plan no tiene tareas", "the plan has no tasks");
     }
     Ok(plan.tasks)
 }
@@ -2819,7 +2825,7 @@ Termina con un resumen corto de lo mismo."
 fn desktop_body(news: &[String]) -> String {
     let mut lines: Vec<String> = news.iter().take(4).map(|n| n.chars().take(160).collect()).collect();
     if news.len() > 4 {
-        lines.push(format!("…y {} novedades más", news.len() - 4));
+        lines.push(crate::txt!("…y {} novedades más", "…and {} more", news.len() - 4));
     }
     lines.join("\n")
 }

@@ -1,3 +1,4 @@
+import { tr, locale } from "./idioma";
 import { useEffect, useMemo, useState } from "react";
 import { api, AGENTS, Snapshot, Task, tokens, money, duration, totalTokens, useAgentOptions } from "./api";
 import { Dropdown } from "./Dropdown";
@@ -69,44 +70,43 @@ export function StatsModal({ snap, onClose }: { snap: Snapshot; onClose: () => v
   const landed = tasks.filter((t) => t.status === "landed").length;
 
   return (
-    <Modal title="Estadísticas del proyecto" wide onClose={onClose}>
+    <Modal title={tr("Estadísticas del proyecto")} wide onClose={onClose}>
       <div className="kpis">
         <div>
-          <span>Coste equivalente API</span>
+          <span>{tr("Coste equivalente API")}</span>
           <b>{money(total.cost)}</b>
         </div>
         <div>
           <span>Tokens</span>
           <b>{tokens(total.input + total.output + total.cache)}</b>
           <small>
-            {tokens(total.input)} entrada · {tokens(total.output)} salida · {tokens(total.cache)} caché
+            {tokens(total.input)} {tr("entrada ·")} {tokens(total.output)} {tr("salida ·")} {tokens(total.cache)} {tr("caché")}
           </small>
         </div>
         <div>
-          <span>Trabajo de agentes</span>
+          <span>{tr("Trabajo de agentes")}</span>
           <b>{duration(total.ms)}</b>
         </div>
         <div>
-          <span>Tareas integradas</span>
+          <span>{tr("Tareas integradas")}</span>
           <b>
             {landed}/{tasks.length}
           </b>
-          {landed > 0 && <small>{money(total.cost / landed)} por tarea integrada</small>}
+          {landed > 0 && <small>{money(total.cost / landed)} {tr("por tarea integrada")}</small>}
         </div>
       </div>
       <p className="muted small">
-        Leído de los registros de cada agente. Con suscripción (Claude Pro/Max) no pagas esto: es lo que costaría por API.
-        Los modelos gratuitos y locales cuentan 0 $.
+        {tr("Leído de los registros de cada agente. Con suscripción (Claude Pro/Max) no pagas esto: es lo que costaría por API. Los modelos gratuitos y locales cuentan 0 $.")}
       </p>
       <div className="stats-grid">
         <section>
-          <h3 className="label">Por agente</h3>
+          <h3 className="label">{tr("Por agente")}</h3>
           <table>
             <tbody>
               {byAgent.map(([k, g]) => (
                 <tr key={k}>
                   <td>{k}</td>
-                  <td>{g.n} tareas</td>
+                  <td>{g.n} {tr("tareas")}</td>
                   <td>{tokens(g.tokens)}</td>
                   <td>{duration(g.ms)}</td>
                   <td className="num">{money(g.cost)}</td>
@@ -116,12 +116,12 @@ export function StatsModal({ snap, onClose }: { snap: Snapshot; onClose: () => v
           </table>
         </section>
         <section>
-          <h3 className="label">Por modelo</h3>
+          <h3 className="label">{tr("Por modelo")}</h3>
           <table>
             <tbody>
               {models.length === 0 && (
                 <tr>
-                  <td className="muted">Sin datos todavía</td>
+                  <td className="muted">{tr("Sin datos todavía")}</td>
                 </tr>
               )}
               {models.map(([k, g]) => (
@@ -136,16 +136,16 @@ export function StatsModal({ snap, onClose }: { snap: Snapshot; onClose: () => v
         </section>
       </div>
       <section>
-        <h3 className="label">Por tarea</h3>
+        <h3 className="label">{tr("Por tarea")}</h3>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>Tarea</th>
-                <th>Agente</th>
+                <th>{tr("Tarea")}</th>
+                <th>{tr("Agente")}</th>
                 <th>Tokens</th>
-                <th>Tiempo</th>
-                <th className="num">Coste</th>
+                <th>{tr("Tiempo")}</th>
+                <th className="num">{tr("Coste")}</th>
               </tr>
             </thead>
             <tbody>
@@ -155,7 +155,7 @@ export function StatsModal({ snap, onClose }: { snap: Snapshot; onClose: () => v
                   <tr key={t.id}>
                     <td>
                       <span className={`dot s-${t.status}`} /> {t.title}
-                      {t.night && <span className="muted"> · noche</span>}
+                      {t.night && <span className="muted"> {tr("· noche")}</span>}
                     </td>
                     <td>{AGENTS[t.agent] ?? t.agent}</td>
                     <td>{tokens(totalTokens(t.usage))}</td>
@@ -173,7 +173,7 @@ export function StatsModal({ snap, onClose }: { snap: Snapshot; onClose: () => v
 
 // ------------------------------------------------------------ night shift
 
-const clock = (s: number) => new Date(s * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+const clock = (s: number) => new Date(s * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 
 export function NightModal({ snap, run, onClose, onReport }: { snap: Snapshot; run: Run; onClose: () => void; onReport: (p: string) => void }) {
   const night = snap.board.night;
@@ -192,24 +192,24 @@ export function NightModal({ snap, run, onClose, onReport }: { snap: Snapshot; r
     const spent = snap.board.tasks.reduce((a, t) => a + t.usage.cost, 0) - night.start_cost;
     const mine = snap.board.tasks.filter((t) => night.tasks.includes(t.id));
     return (
-      <Modal title="Turno de noche en marcha" onClose={onClose}>
+      <Modal title={tr("Turno de noche en marcha")} onClose={onClose}>
         <div className="kpis">
           <div>
-            <span>Hasta</span>
+            <span>{tr("Hasta")}</span>
             <b>{clock(night.until)}</b>
-            <small>desde las {clock(night.started_at)}</small>
+            <small>{tr("desde las")} {clock(night.started_at)}</small>
           </div>
           <div>
-            <span>Gastado</span>
+            <span>{tr("Gastado")}</span>
             <b>{money(Math.max(0, spent))}</b>
-            <small>{night.max_cost > 0 ? `de ${money(night.max_cost)}` : "sin límite"}</small>
+            <small>{night.max_cost > 0 ? tr("de {0}", money(night.max_cost)) : tr("sin límite")}</small>
           </div>
           <div>
-            <span>Tareas</span>
+            <span>{tr("Tareas")}</span>
             <b>
               {mine.filter((t) => t.status === "landed").length}/{mine.length}
             </b>
-            <small>integradas{night.max_tasks > 0 ? ` · máx. ${night.max_tasks}` : ""}</small>
+            <small>{tr("integradas")}{night.max_tasks > 0 ? tr(" · máx. {0}", night.max_tasks) : ""}</small>
           </div>
         </div>
         <ol className="objectives">
@@ -220,13 +220,12 @@ export function NightModal({ snap, run, onClose, onReport }: { snap: Snapshot; r
           ))}
         </ol>
         <p className="muted small">
-          Al acabar, Colmena para a los agentes que sigan trabajando, se pone en pausa y te deja un informe. Nunca hace push ni
-          despliega.
+          {tr("Al acabar, Colmena para a los agentes que sigan trabajando, se pone en pausa y te deja un informe. Nunca hace push ni despliega.")}
         </p>
         <div className="row">
           <div className="spacer" />
           <button className="danger" onClick={() => run(api.nightStop().then(onClose))}>
-            Terminar ahora
+            {tr("Terminar ahora")}
           </button>
         </div>
       </Modal>
@@ -235,42 +234,40 @@ export function NightModal({ snap, run, onClose, onReport }: { snap: Snapshot; r
 
   const objectives = text.split("\n").map((l) => l.trim()).filter(Boolean);
   return (
-    <Modal title="Turno de noche" onClose={onClose}>
+    <Modal title={tr("Turno de noche")} onClose={onClose}>
       <p className="muted small">
-        Deja objetivos y un límite. El orquestador los reparte uno tras otro mientras duermes; el primer límite que se alcance
-        termina la noche y por la mañana tienes un informe.
+        {tr("Deja objetivos y un límite. El orquestador los reparte uno tras otro mientras duermes; el primer límite que se alcance termina la noche y por la mañana tienes un informe.")}
       </p>
       <label>
-        Objetivos (uno por línea)
-        <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Añadir tests a la API del carrito\nTraducir la web al inglés"} />
+        {tr("Objetivos (uno por línea)")}
+        <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder={tr("Añadir tests a la API del carrito\nTraducir la web al inglés")} />
       </label>
       <div className="form-grid">
         <label>
-          Agente
+          {tr("Agente")}
           <Dropdown value={agent} options={agentOptions} onChange={setAgent} />
         </label>
         <label>
-          Parar a las
+          {tr("Parar a las")}
           <input type="time" value={until} onChange={(e) => setUntil(e.target.value)} />
         </label>
         <label>
-          Presupuesto (equivalente API, $)
+          {tr("Presupuesto (equivalente API, $)")}
           <input type="number" min={0} step={0.5} value={maxCost} onChange={(e) => setMaxCost(e.target.value)} />
-          <small>0 = sin límite</small>
+          <small>{tr("0 = sin límite")}</small>
         </label>
         <label>
-          Máximo de tareas
+          {tr("Máximo de tareas")}
           <input type="number" min={0} value={maxTasks} onChange={(e) => setMaxTasks(e.target.value)} />
-          <small>0 = sin límite</small>
+          <small>{tr("0 = sin límite")}</small>
         </label>
       </div>
       <p className="muted small">
-        Para que nadie se quede esperando un permiso de madrugada, pon en Ajustes los permisos de Claude en «Automático» o
-        usa agentes de OpenCode, Kilo o local.
+        {tr("Los agentes no se paran a pedir permiso durante la noche: Claude trabaja en modo automático y los demás, sin supervisión.")}
       </p>
       <div className="row">
         {reports.length > 0 && (
-          <Dropdown value="" options={[["", "Informes anteriores"], ...reports.map((r) => [r, r.split("/").pop()!.replace(".md", "")] as [string, string])]} onChange={(v) => v && onReport(v)} />
+          <Dropdown value="" options={[["", tr("Informes anteriores")], ...reports.map((r) => [r, r.split("/").pop()!.replace(".md", "")] as [string, string])]} onChange={(v) => v && onReport(v)} />
         )}
         <div className="spacer" />
         <button
@@ -284,7 +281,7 @@ export function NightModal({ snap, run, onClose, onReport }: { snap: Snapshot; r
             )
           }
         >
-          Empezar la noche
+          {tr("Empezar la noche")}
         </button>
       </div>
     </Modal>
@@ -315,8 +312,8 @@ export function ReportModal({ path, onClose, run }: { path: string; onClose: () 
     run(api.readReport(path).then(setText));
   }, [path]);
   return (
-    <Modal title="Informe de la noche" wide onClose={onClose}>
-      {text === null ? <p className="muted">Cargando…</p> : <Markdown text={text} />}
+    <Modal title={tr("Informe de la noche")} wide onClose={onClose}>
+      {text === null ? <p className="muted">{tr("Cargando…")}</p> : <Markdown text={text} />}
     </Modal>
   );
 }
@@ -332,11 +329,11 @@ export function ReviewModal({ task, run, onClose }: { task: Task; run: Run; onCl
   const lines = useMemo(() => (diff ?? "").split("\n"), [diff]);
   const pending = task.status === "review";
   return (
-    <Modal title={`Revisar · ${task.title}`} wide onClose={onClose}>
-      {task.review_reason && <p className="review-why">Colmena la paró porque {task.review_reason}.</p>}
+    <Modal title={tr("Revisar · {0}", task.title)} wide onClose={onClose}>
+      {task.review_reason && <p className="review-why">{tr("Colmena la paró porque")} {task.review_reason}.</p>}
       <pre className="diff">
         {diff === null
-          ? "Cargando el diff…"
+          ? tr("Cargando el diff…")
           : lines.map((l, k) => {
               const cls = l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ") || l.startsWith("index ")
                 ? "d-file"
@@ -356,14 +353,14 @@ export function ReviewModal({ task, run, onClose }: { task: Task; run: Run; onCl
       </pre>
       {pending && (
         <>
-          <textarea rows={3} placeholder="Si pides cambios, explica qué debe cambiar el agente…" value={comment} onChange={(e) => setComment(e.target.value)} />
+          <textarea rows={3} placeholder={tr("Si pides cambios, explica qué debe cambiar el agente…")} value={comment} onChange={(e) => setComment(e.target.value)} />
           <div className="row">
             <div className="spacer" />
             <button disabled={!comment.trim()} onClick={() => run(api.rejectReview(task.id, comment).then(onClose))}>
-              Pedir cambios
+              {tr("Pedir cambios")}
             </button>
             <button className="primary" onClick={() => run(api.approveReview(task.id).then(onClose))}>
-              Aprobar e integrar
+              {tr("Aprobar e integrar")}
             </button>
           </div>
         </>

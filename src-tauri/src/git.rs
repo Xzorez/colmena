@@ -58,12 +58,12 @@ const STARTER_IGNORE: &str = "node_modules/\n.venv/\nvenv/\n__pycache__/\ntarget
 /// first commit with whatever the folder already holds (empty commit if nothing).
 pub fn prepare_project(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
-        bail!("La carpeta {} no existe", dir.display());
+        crate::bail_txt!("La carpeta {} no existe", "The folder {} does not exist", dir.display());
     }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let canon = dir.canonicalize()?;
     if canon == Path::new("/") || home.as_deref().and_then(|h| h.canonicalize().ok()).as_deref() == Some(canon.as_path()) {
-        bail!("No preparo la carpeta personal ni la raíz como proyecto: crea una carpeta para él");
+        crate::bail_txt!("No preparo la carpeta personal ni la raíz como proyecto: crea una carpeta para él", "I will not set up your home folder or the root as a project: create a folder for it");
     }
     if git(dir, &["rev-parse", "--show-toplevel"]).is_err() {
         git(dir, &["init", "-b", "main"])?;
@@ -80,7 +80,7 @@ pub fn prepare_project(dir: &Path) -> Result<()> {
         std::fs::write(&ignore, STARTER_IGNORE)?;
     }
     git(&top, &["add", "-A"])?;
-    git(&top, &["commit", "--allow-empty", "-m", "Inicio del proyecto"])?;
+    git(&top, &["commit", "--allow-empty", "-m", crate::idioma::tr("Inicio del proyecto", "Start the project")])?;
     Ok(())
 }
 

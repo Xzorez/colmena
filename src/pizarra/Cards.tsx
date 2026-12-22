@@ -1,3 +1,4 @@
+import { tr } from "../idioma";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../api";
@@ -78,8 +79,8 @@ function Nota(p: CardProps) {
       <NotaText {...p} />
       {p.it.generating && (
         <div className="pz-generating">
-          <span className="pz-spin" /> Generando {p.it.genKind === "3d" ? "modelo 3D (1-2 min)" : "imagen (~20 s)"}…
-          <button className="mini ghost" title="Dejar de esperarla" onMouseDown={(e) => e.stopPropagation()} onClick={() => p.update({ generating: undefined })}>
+          <span className="pz-spin" /> {tr("Generando")} {p.it.genKind === "3d" ? tr("modelo 3D (1-2 min)") : tr("imagen (~20 s)")}…
+          <button className="mini ghost" title={tr("Dejar de esperarla")} onMouseDown={(e) => e.stopPropagation()} onClick={() => p.update({ generating: undefined })}>
             ×
           </button>
         </div>
@@ -95,7 +96,7 @@ function NotaText({ it, editing, setEditing, update }: CardProps) {
         value={it.text ?? ""}
         onChange={(text) => update({ text })}
         onDone={() => setEditing(false)}
-        placeholder="Escribe… (# título, - lista, **negrita**, *cursiva*)"
+        placeholder={tr("Escribe… (# título, - lista, **negrita**, *cursiva*)")}
       />
     );
   return it.text ? (
@@ -111,14 +112,14 @@ function NotaText({ it, editing, setEditing, update }: CardProps) {
       }}
     />
   ) : (
-    <div className="pz-placeholder">Doble clic para escribir</div>
+    <div className="pz-placeholder">{tr("Doble clic para escribir")}</div>
   );
 }
 
 function Titulo({ it, editing, setEditing, update }: CardProps) {
   if (editing)
-    return <AutoText className="pz-title-edit" value={it.text ?? ""} onChange={(text) => update({ text })} onDone={() => setEditing(false)} placeholder="Título" />;
-  return <div className="pz-title">{it.text || <span className="pz-placeholder">Título</span>}</div>;
+    return <AutoText className="pz-title-edit" value={it.text ?? ""} onChange={(text) => update({ text })} onDone={() => setEditing(false)} placeholder={tr("Título")} />;
+  return <div className="pz-title">{it.text || <span className="pz-placeholder">{tr("Título")}</span>}</div>;
 }
 
 function Tareas({ it, editing, setEditing, update }: CardProps) {
@@ -133,14 +134,14 @@ function Tareas({ it, editing, setEditing, update }: CardProps) {
         {editing ? (
           <input
             className="pz-inline"
-            placeholder="Lista de tareas"
+            placeholder={tr("Lista de tareas")}
             value={it.title ?? ""}
             onChange={(e) => update({ title: e.target.value })}
             onMouseDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           />
         ) : (
-          <b>{it.title || "Tareas"}</b>
+          <b>{it.title || tr("Tareas")}</b>
         )}
         {total > 0 && (
           <span className="muted small">
@@ -165,7 +166,7 @@ function Tareas({ it, editing, setEditing, update }: CardProps) {
             <input
               className="pz-inline"
               value={t.text}
-              placeholder="Tarea"
+              placeholder={tr("Tarea")}
               autoFocus={!t.text && i === todos.findIndex((x) => !x.text)}
               onChange={(e) => set(t.id, { text: e.target.value })}
               onMouseDown={(e) => e.stopPropagation()}
@@ -182,7 +183,7 @@ function Tareas({ it, editing, setEditing, update }: CardProps) {
               }}
             />
           ) : (
-            <span>{t.text || <span className="pz-placeholder">Doble clic para escribir</span>}</span>
+            <span>{t.text || <span className="pz-placeholder">{tr("Doble clic para escribir")}</span>}</span>
           )}
         </div>
       ))}
@@ -192,7 +193,7 @@ function Tareas({ it, editing, setEditing, update }: CardProps) {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => update({ todos: [...todos, { id: uid(), text: "", done: false }] })}
         >
-          + Añadir tarea
+          {tr("+ Añadir tarea")}
         </button>
       )}
     </div>
@@ -216,7 +217,7 @@ function Enlace({ it, editing, setEditing, update }: CardProps) {
         />
         <input
           className="pz-inline"
-          placeholder="Título (opcional)"
+          placeholder={tr("Título (opcional)")}
           value={it.title ?? ""}
           onChange={(e) => update({ title: e.target.value })}
           onKeyDown={(e) => {
@@ -260,12 +261,12 @@ function Modelo({ it, openModel, openImage }: CardProps) {
   const url = useFile(it.from ?? "galeria", it.file);
   return (
     <div className="pz-image pz-model" onDoubleClick={(e) => (e.stopPropagation(), it.file && openImage(it.from ?? "galeria", it.file))}>
-      {url ? <img src={url} draggable={false} /> : <span className="muted small">sin vista previa</span>}
+      {url ? <img src={url} draggable={false} /> : <span className="muted small">{tr("sin vista previa")}</span>}
       <div className="pz-caption">
         <span>{it.title}</span>
         {it.glb && (
           <button className="mini" onMouseDown={(e) => e.stopPropagation()} onClick={() => openModel(it.glb!, it.glbFrom)}>
-            Girar 3D
+            {tr("Girar 3D")}
           </button>
         )}
       </div>
@@ -281,7 +282,7 @@ function Columna({ it, editing, setEditing, update, renderChild }: CardProps) {
           <input
             className="pz-inline"
             autoFocus
-            placeholder="Columna"
+            placeholder={tr("Columna")}
             value={it.title ?? ""}
             onChange={(e) => update({ title: e.target.value })}
             onBlur={() => setEditing(false)}
@@ -292,13 +293,13 @@ function Columna({ it, editing, setEditing, update, renderChild }: CardProps) {
             }}
           />
         ) : (
-          <b>{it.title || "Columna"}</b>
+          <b>{it.title || tr("Columna")}</b>
         )}
         <span className="muted small">{it.children?.length ?? 0}</span>
       </div>
       <div className="pz-column-body" data-column={it.id}>
         {(it.children ?? []).map((id) => renderChild(id))}
-        {(it.children ?? []).length === 0 && <div className="pz-placeholder">Arrastra tarjetas aquí</div>}
+        {(it.children ?? []).length === 0 && <div className="pz-placeholder">{tr("Arrastra tarjetas aquí")}</div>}
       </div>
     </div>
   );
@@ -315,7 +316,7 @@ function Tablero({ it, boards, openBoard, editing, setEditing, update }: CardPro
           className="pz-inline"
           autoFocus
           value={b?.name ?? ""}
-          placeholder="Nombre del tablero"
+          placeholder={tr("Nombre del tablero")}
           onFocus={(e) => e.target.select()}
           onChange={(e) => update({ title: e.target.value })}
           onBlur={() => setEditing(false)}
@@ -326,9 +327,9 @@ function Tablero({ it, boards, openBoard, editing, setEditing, update }: CardPro
           }}
         />
       ) : (
-        <b>{b?.name || "Tablero"}</b>
+        <b>{b?.name || tr("Tablero")}</b>
       )}
-      <span className="muted small">{count === 1 ? "1 tarjeta" : `${count} tarjetas`} · doble clic para abrir</span>
+      <span className="muted small">{count === 1 ? tr("1 tarjeta") : tr("{0} tarjetas", count)} {tr("· doble clic para abrir")}</span>
     </div>
   );
 }
@@ -344,7 +345,7 @@ function Color({ it, editing, setEditing, update }: CardProps) {
         <input
           className="pz-inline"
           autoFocus
-          placeholder="Nombre"
+          placeholder={tr("Nombre")}
           value={it.title ?? ""}
           onChange={(e) => update({ title: e.target.value })}
           onBlur={() => setEditing(false)}
@@ -409,14 +410,14 @@ function Boceto({ it, editing, update }: CardProps) {
             </button>
           ))}
           <button className="mini ghost" onClick={() => update({ strokes: strokes.slice(0, -1) })}>
-            Deshacer trazo
+            {tr("Deshacer trazo")}
           </button>
           <button className="mini ghost" onClick={() => update({ strokes: [] })}>
-            Borrar
+            {tr("Borrar")}
           </button>
         </div>
       )}
-      {!editing && strokes.length === 0 && <div className="pz-placeholder pz-sketch-hint">Doble clic para dibujar</div>}
+      {!editing && strokes.length === 0 && <div className="pz-placeholder pz-sketch-hint">{tr("Doble clic para dibujar")}</div>}
     </div>
   );
 }

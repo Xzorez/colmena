@@ -30,20 +30,20 @@ pub struct Presence {
 /// The two lines of the card. The project name only goes out if the user asked for it.
 pub fn describe(project: Option<&str>, working: usize, done: usize, total: usize, planning: bool) -> Presence {
     let details = match project {
-        Some(p) => format!("En {}", p.chars().take(60).collect::<String>()),
-        None => "Dirigiendo agentes de programación".into(),
+        Some(p) => crate::txt!("En {}", "In {}", p.chars().take(60).collect::<String>()),
+        None => crate::idioma::tr("Dirigiendo agentes de programación", "Leading a team of coding agents").into(),
     };
     let mut state = if planning {
-        "Planificando un objetivo".into()
+        crate::idioma::tr("Planificando un objetivo", "Planning a goal").into()
     } else {
         match working {
-            0 => "Sin agentes trabajando".to_string(),
-            1 => "1 agente trabajando".into(),
-            n => format!("{n} agentes trabajando"),
+            0 => crate::idioma::tr("Sin agentes trabajando", "No agents working").to_string(),
+            1 => crate::idioma::tr("1 agente trabajando", "1 agent working").into(),
+            n => crate::txt!("{n} agentes trabajando", "{n} agents working"),
         }
     };
     if total > 0 {
-        state += &format!(" · {done}/{total} tareas");
+        state += &crate::txt!(" · {done}/{total} tareas", " · {done}/{total} tasks");
     }
     Presence { details, state }
 }

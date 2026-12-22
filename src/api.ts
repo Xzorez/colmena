@@ -1,3 +1,4 @@
+import { idiomaActual, tr } from "./idioma";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -212,7 +213,7 @@ export function onSnapshot(fn: (s: Snapshot) => void) {
 }
 
 /** Terminal id of the always-open orchestrator chat. */
-export const CHAT = "orquestador";
+export const CHAT = tr("orquestador");
 
 export const AGENTS: Record<string, string> = {
   claude: "Claude Code",
@@ -249,26 +250,29 @@ export function useAgentOptions(): [string, string][] {
 }
 
 export const DIFFICULTY_LABEL: Record<string, string> = {
-  easy: "Fácil",
-  medium: "Media",
-  hard: "Difícil",
+  easy: tr("Fácil"),
+  medium: tr("Media"),
+  hard: tr("Difícil"),
 };
 
 export const STATUS_LABEL: Record<Status, string> = {
-  pending: "Pendiente",
-  running: "Trabajando",
-  waiting: "Te espera",
-  review: "Por revisar",
-  delivered: "Entregada",
-  landing: "Integrando",
-  landed: "Integrada",
-  failed: "Fallida",
-  cancelled: "Cancelada",
+  pending: tr("Pendiente"),
+  running: tr("Trabajando"),
+  waiting: tr("Te espera"),
+  review: tr("Por revisar"),
+  delivered: tr("Entregada"),
+  landing: tr("Integrando"),
+  landed: tr("Integrada"),
+  failed: tr("Fallida"),
+  cancelled: tr("Cancelada"),
 };
 
 export const tokens = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} k` : `${n}`;
-export const money = (n: number) => `${n < 0.01 && n > 0 ? "<0,01" : n.toFixed(2).replace(".", ",")} $`;
+export const money = (n: number) => {
+  const s = n < 0.01 && n > 0 ? "<0.01" : n.toFixed(2);
+  return idiomaActual() === "en" ? `$${s}` : `${s.replace(".", ",")} $`;
+};
 export const duration = (ms: number) => {
   const m = Math.round(ms / 60000);
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;

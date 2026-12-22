@@ -1,3 +1,4 @@
+import { tr } from "../idioma";
 // Data of the whiteboard (.colmena/pizarra.json): boards with cards and the lines between them.
 
 export type Kind =
@@ -91,7 +92,7 @@ export interface Op {
 export function applyOp(d: Data, op: Op): Data {
   const boards = { ...d.boards };
   for (const [id, ch] of Object.entries(op.boards)) {
-    const b = boards[id] ?? { name: ch.name ?? "Tablero", items: [], links: [], view: ch.view ?? { x: 80, y: 80, z: 1 } };
+    const b = boards[id] ?? { name: ch.name ?? tr("Tablero"), items: [], links: [], view: ch.view ?? { x: 80, y: 80, z: 1 } };
     const has = new Set([...b.items.map((i) => i.id), ...b.links.map((l) => l.id)]);
     boards[id] = {
       ...b,
@@ -107,7 +108,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 export const emptyBoard = (name: string): Board => ({ name, items: [], links: [], view: { x: 80, y: 80, z: 1 } });
 
 export function emptyData(): Data {
-  return { version: 1, boards: { [ROOT]: emptyBoard("Inicio") } };
+  return { version: 1, boards: { [ROOT]: emptyBoard(tr("Inicio")) } };
 }
 
 /** Reads the saved JSON; old or damaged files start over without crashing. */
@@ -123,30 +124,30 @@ export function parseData(text: string): Data {
 
 /** Card colours: names of the theme's colours (empty: the default card). */
 export const COLORS: [string, string][] = [
-  ["", "Normal"],
-  ["yellow", "Amarillo"],
-  ["orange", "Naranja"],
-  ["red", "Rojo"],
-  ["magenta", "Rosa"],
-  ["blue", "Azul"],
-  ["cyan", "Cian"],
-  ["green", "Verde"],
+  ["", tr("Normal")],
+  ["yellow", tr("Amarillo")],
+  ["orange", tr("Naranja")],
+  ["red", tr("Rojo")],
+  ["magenta", tr("Rosa")],
+  ["blue", tr("Azul")],
+  ["cyan", tr("Cian")],
+  ["green", tr("Verde")],
 ];
 
 export const LINE_COLORS = ["", "accent", "red", "green", "blue", "yellow", "magenta"];
 
 export const KIND_LABEL: Record<Kind, string> = {
-  nota: "Nota",
-  tareas: "Tareas",
-  titulo: "Título",
-  enlace: "Enlace",
-  imagen: "Imagen",
-  modelo: "Modelo 3D",
-  captura: "Captura",
-  columna: "Columna",
-  tablero: "Tablero",
+  nota: tr("Nota"),
+  tareas: tr("Tareas"),
+  titulo: tr("Título"),
+  enlace: tr("Enlace"),
+  imagen: tr("Imagen"),
+  modelo: tr("Modelo 3D"),
+  captura: tr("Captura"),
+  columna: tr("Columna"),
+  tablero: tr("Tablero"),
   color: "Color",
-  boceto: "Boceto",
+  boceto: tr("Boceto"),
 };
 
 /** A new card of a kind, centred on (x, y). */
@@ -237,11 +238,11 @@ export function cardsText(b: Board, ids: string[]): string {
         return (it.text ?? "").split("\n").map((l) => pre + l);
       case "tareas":
         return [
-          `${pre}${it.title || "Tareas"}:`,
+          `${pre}${it.title || tr("Tareas")}:`,
           ...(it.todos ?? []).filter((t) => t.text).map((t) => `${pre}- [${t.done ? "x" : " "}] ${t.text}`),
         ];
       case "columna":
-        return [`${pre}## ${it.title || "Columna"}`, ...(it.children ?? []).flatMap((c) => (byId.get(c) ? one(byId.get(c)!, depth) : []))];
+        return [`${pre}## ${it.title || tr("Columna")}`, ...(it.children ?? []).flatMap((c) => (byId.get(c) ? one(byId.get(c)!, depth) : []))];
       case "enlace":
         return [`${pre}Enlace: ${it.title ? it.title + " " : ""}${it.url ?? ""}`];
       case "imagen":

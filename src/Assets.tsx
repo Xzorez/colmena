@@ -1,3 +1,4 @@
+import { tr, locale } from "./idioma";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { api, Asset, AssetJob, Snapshot } from "./api";
 import { JobsList } from "./Generaciones";
@@ -23,9 +24,9 @@ function Thumb({ a, onOpen, onModel }: { a: Asset; onOpen: (name: string) => voi
     <div
       className={"asset-thumb" + (a.tipo === "3d" ? " wide model" : "")}
       onClick={open}
-      title={a.tipo === "3d" ? "Abrir el visor 3D" : undefined}
+      title={a.tipo === "3d" ? tr("Abrir el visor 3D") : undefined}
     >
-      {url ? <img src={url} alt={a.ruta} /> : <span className="muted small">{name ? "…" : "sin vista"}</span>}
+      {url ? <img src={url} alt={a.ruta} /> : <span className="muted small">{name ? "…" : tr("sin vista")}</span>}
     </div>
   );
 }
@@ -70,14 +71,14 @@ function ModelBig({ a, onClose }: { a: Asset; onClose: () => void }) {
       <div className="panel island" onClick={(e) => e.stopPropagation()}>
         <div className="row">
           <code title={a.prompt}>{a.ruta}</code>
-          <span className="muted small">Arrastra para girar · rueda para acercar · clic derecho para mover</span>
+          <span className="muted small">{tr("Arrastra para girar · rueda para acercar · clic derecho para mover")}</span>
           <div className="spacer" />
           <button className="mini" onClick={onClose}>
-            Cerrar
+            {tr("Cerrar")}
           </button>
         </div>
-        <Suspense fallback={<p className="muted">Cargando visor…</p>}>
-          {url ? <Visor3D url={url} menu /> : <p className="muted">Cargando modelo…</p>}
+        <Suspense fallback={<p className="muted">{tr("Cargando visor…")}</p>}>
+          {url ? <Visor3D url={url} menu /> : <p className="muted">{tr("Cargando modelo…")}</p>}
         </Suspense>
       </div>
     </div>
@@ -98,7 +99,7 @@ function Compare({ before, after, onOpen }: { before: Asset; after: Asset; onOpe
   const [split, setSplit] = useState(50);
   const a = useData(last(before));
   const b = useData(last(after));
-  const when = (x: Asset) => new Date(x.fecha * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const when = (x: Asset) => new Date(x.fecha * 1000).toLocaleString(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   return (
     <div className="compare">
       <div className="compare-view" onMouseMove={(e) => {
@@ -109,11 +110,11 @@ function Compare({ before, after, onOpen }: { before: Asset; after: Asset; onOpe
         {b && <img src={b} onDoubleClick={() => onOpen(last(after))} />}
         {a && <img className="before" src={a} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />}
         <div className="compare-bar" style={{ left: `${split}%` }} />
-        <span className="compare-tag left">Antes · {when(before)}</span>
-        <span className="compare-tag right">Después · {when(after)}</span>
+        <span className="compare-tag left">{tr("Antes ·")} {when(before)}</span>
+        <span className="compare-tag right">{tr("Después ·")} {when(after)}</span>
       </div>
       <input type="range" min={0} max={100} value={split} onChange={(e) => setSplit(+e.target.value)} />
-      <small className="muted">Antes: {before.prompt}. Arrastra sobre la imagen o usa la barra.</small>
+      <small className="muted">{tr("Antes:")} {before.prompt}{tr(". Arrastra sobre la imagen o usa la barra.")}</small>
     </div>
   );
 }
@@ -124,29 +125,28 @@ function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unkno
     <div className="captures">
       <div className="row">
         <p className="muted small">
-          Colmena ejecuta el juego sin ventana y guarda unas capturas: después de cada integración, cuando las pides y cuando
-          Claude revisa el resultado. Tu partida guardada no se toca.
+          {tr("Colmena ejecuta el juego sin ventana y guarda unas capturas: después de cada integración, cuando las pides y cuando Claude revisa el resultado. Tu partida guardada no se toca.")}
         </p>
         <div className="spacer" />
-        <button className="primary" onClick={() => run(api.capture("Capturas a mano"))}>
-          Sacar capturas ahora
+        <button className="primary" onClick={() => run(api.capture(tr("Capturas a mano")))}>
+          {tr("Sacar capturas ahora")}
         </button>
       </div>
-      {list.length === 0 && <p className="muted small">Todavía no hay capturas.</p>}
+      {list.length === 0 && <p className="muted small">{tr("Todavía no hay capturas.")}</p>}
       {list.map((a, n) => (
         <div className="capture" key={a.id}>
           <div className="capture-head">
             <b>{a.prompt}</b>
             <span className="muted small">
-              {new Date(a.fecha * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+              {new Date(a.fecha * 1000).toLocaleString(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
               {a.commit && ` · ${a.commit}`}
-              {a.tarea && ` · tarea ${a.tarea}`}
+              {a.tarea && tr(" · tarea {0}", a.tarea)}
             </span>
-            {(a.errores?.length ?? 0) > 0 && <span className="difficulty d-hard">{a.errores!.length} errores</span>}
+            {(a.errores?.length ?? 0) > 0 && <span className="difficulty d-hard">{a.errores!.length} {tr("errores")}</span>}
             <div className="spacer" />
             {list[n + 1] && (
               <button className="mini" onClick={() => setComparing(comparing === a.id ? null : a.id)}>
-                {comparing === a.id ? "Ver capturas" : "Comparar con la anterior"}
+                {comparing === a.id ? tr("Ver capturas") : tr("Comparar con la anterior")}
               </button>
             )}
           </div>
@@ -161,7 +161,7 @@ function Captures({ list, run, onOpen }: { list: Asset[]; run: (p: Promise<unkno
           )}
           {(a.errores?.length ?? 0) > 0 && (
             <details className="small">
-              <summary>Errores del juego</summary>
+              <summary>{tr("Errores del juego")}</summary>
               <pre className="mono">{a.errores!.join("\n")}</pre>
             </details>
           )}
@@ -254,18 +254,18 @@ export function AssetsModal({
     <div className="modal-bg" onClick={onClose}>
       <div className="modal wide assets island" onClick={(e) => e.stopPropagation()}>
         <h2>
-          Galería {snap.assets_running > 0 && <span className="badge">trabajando {snap.assets_running}</span>}
+          {tr("Galería")} {snap.assets_running > 0 && <span className="badge">{tr("trabajando")} {snap.assets_running}</span>}
         </h2>
         <div className="row">
           <div className="seg">
             <button className={tab === "imagen" ? "on" : ""} onClick={() => setTab("imagen")}>
-              Imágenes <span className="count">{count("imagen")}</span>
+              {tr("Imágenes")} <span className="count">{count("imagen")}</span>
             </button>
             <button className={tab === "3d" ? "on" : ""} onClick={() => setTab("3d")}>
-              Modelos 3D <span className="count">{count("3d")}</span>
+              {tr("Modelos 3D")} <span className="count">{count("3d")}</span>
             </button>
             <button className={tab === "capturas" ? "on" : ""} onClick={() => setTab("capturas")}>
-              Capturas del juego <span className="count">{count("captura")}</span>
+              {tr("Capturas del juego")} <span className="count">{count("captura")}</span>
             </button>
           </div>
         </div>
@@ -275,37 +275,37 @@ export function AssetsModal({
         ) : (
           <>
         <p className="muted small">
-          Imágenes con NoctQ y modelos 3D con Pixal3D, en tu ComfyUI. El orquestador y los agentes usan lo mismo con{" "}
-          <code>colmena-asset</code>; todo lo generado aparece aquí. Lo que generes desde aquí va a la rama principal con su commit.
+          {tr("Imágenes con NoctQ y modelos 3D con Pixal3D, en tu ComfyUI. El orquestador y los agentes usan lo mismo con")}{" "}
+          <code>colmena-asset</code>{tr("; todo lo generado aparece aquí. Lo que generes desde aquí va a la rama principal con su commit.")}
         </p>
         <div className="asset-form">
           <div className="row">
             <input
               className="grow"
-              placeholder="Estilo del proyecto, en inglés: stylized low-poly, warm hand-painted colors, soft lighting…"
+              placeholder={tr("Estilo del proyecto, en inglés: stylized low-poly, warm hand-painted colors, soft lighting…")}
               value={style ?? ""}
               onChange={(e) => setStyle(e.target.value)}
-              title="Se añade a todo lo que se genera (también lo de los agentes) para que los assets casen entre sí"
+              title={tr("Se añade a todo lo que se genera (también lo de los agentes) para que los assets casen entre sí")}
             />
             <button
               className="mini"
               disabled={style === null || style === savedStyle}
               onClick={() => run(api.setAssetStyle(style ?? "").then(() => setSavedStyle(style ?? "")))}
             >
-              Guardar estilo
+              {tr("Guardar estilo")}
             </button>
           </div>
           <div className="seg">
             <button className={kind === "imagen" ? "on" : ""} onClick={() => setTab("imagen")}>
-              Imagen
+              {tr("Imagen")}
             </button>
             <button className={kind === "3d" ? "on" : ""} onClick={() => setTab("3d")}>
-              Modelo 3D
+              {tr("Modelo 3D")}
             </button>
             <div className="spacer" />
-            <label className="check" title="Una línea por asset; se generan uno detrás de otro con el mismo estilo">
+            <label className="check" title={tr("Una línea por asset; se generan uno detrás de otro con el mismo estilo")}>
               <input type="checkbox" checked={batch} onChange={(e) => setBatch(e.target.checked)} />
-              Varios a la vez
+              {tr("Varios a la vez")}
             </label>
           </div>
           <textarea
@@ -313,11 +313,11 @@ export function AssetsModal({
             placeholder={
               batch
                 ? kind === "imagen"
-                  ? "Uno por línea, con la misma configuración y el estilo del proyecto:\nwooden logs icon\nstone blocks icon\nassets/iconos/hierro.png: iron ore chunk icon   ← con ruta propia"
-                  : "Uno por línea:\nsmall wooden house\nassets/modelos/granja.glb: farm with a red barn"
+                  ? tr("Uno por línea, con la misma configuración y el estilo del proyecto:\nwooden logs icon\nstone blocks icon\nassets/iconos/hierro.png: iron ore chunk icon   ← con ruta propia")
+                  : tr("Uno por línea:\nsmall wooden house\nassets/modelos/granja.glb: farm with a red barn")
                 : kind === "imagen"
-                ? "Qué dibujar y con qué estilo (mejor en inglés): game UI icon of an iron ingot, stylized low-poly…"
-                : "Qué modelar (mejor en inglés): a low-poly stone quarry building with a wooden crane, city builder asset…"
+                ? tr("Qué dibujar y con qué estilo (mejor en inglés): game UI icon of an iron ingot, stylized low-poly…")
+                : tr("Qué modelar (mejor en inglés): a low-poly stone quarry building with a wooden crane, city builder asset…")
             }
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -326,39 +326,39 @@ export function AssetsModal({
             <input
               className="grow"
               placeholder={
-                batch ? "Carpeta para los que no llevan ruta: assets/iconos/" : kind === "imagen" ? "assets/iconos/lingote.png" : "assets/modelos/cantera.glb"
+                batch ? tr("Carpeta para los que no llevan ruta: assets/iconos/") : kind === "imagen" ? "assets/iconos/lingote.png" : "assets/modelos/cantera.glb"
               }
               value={path}
               onChange={(e) => setPath(e.target.value)}
             />
             {kind === "imagen" ? (
               <>
-                <input className="narrow" value={size} onChange={(e) => setSize(e.target.value)} title="Tamaño final, ANCHOxALTO" />
+                <input className="narrow" value={size} onChange={(e) => setSize(e.target.value)} title={tr("Tamaño final, ANCHOxALTO")} />
                 <label className="check">
                   <input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />
-                  Transparente
+                  {tr("Transparente")}
                 </label>
               </>
             ) : (
               <>
               <label className="inline">
-                Caras
+                {tr("Caras")}
                 <input className="narrow" type="number" min={500} step={500} value={faces} onChange={(e) => setFaces(+e.target.value || 10000)} />
               </label>
-              <label className="inline" title="Lado mayor en planta, en unidades del juego (casillas). Queda apoyado en el suelo y centrado. 0: tal cual sale">
-                Casillas
+              <label className="inline" title={tr("Lado mayor en planta, en unidades del juego (casillas). Queda apoyado en el suelo y centrado. 0: tal cual sale")}>
+                {tr("Casillas")}
                 <input className="narrow" type="number" min={0} step={0.5} value={tiles} onChange={(e) => setTiles(Math.max(0, +e.target.value))} />
               </label>
               </>
             )}
-            <label className="check" title="25 pasos en vez de 8: más lento, pero con más detalle (desmárcalo solo para pruebas rápidas)">
+            <label className="check" title={tr("25 pasos en vez de 8: más lento, pero con más detalle (desmárcalo solo para pruebas rápidas)")}>
               <input type="checkbox" checked={quality} onChange={(e) => setQuality(e.target.checked)} />
-              Calidad
+              {tr("Calidad")}
             </label>
           </div>
           {kind === "imagen" && !batch && (
             <input
-              placeholder="Variante de (opcional): ruta de un asset ya hecho para sacar otra versión del mismo objeto (nivel 2, otro color…)"
+              placeholder={tr("Variante de (opcional): ruta de un asset ya hecho para sacar otra versión del mismo objeto (nivel 2, otro color…)")}
               value={ref}
               onChange={(e) => setRef(e.target.value)}
             />
@@ -368,40 +368,40 @@ export function AssetsModal({
               {batch
                 ? jobs.length
                   ? `${jobs.length} assets: ${jobs.map((j) => j.path.split("/").pop()).join(", ")}`
-                  : "Escribe una descripción por línea."
+                  : tr("Escribe una descripción por línea.")
                 : kind === "imagen"
-                  ? quality ? "Unos 40 s (20 s sin calidad, con menos detalle)." : "Unos 20 s: modo rápido, con menos detalle."
-                  : "Unos 2-3 min: primero dibuja el concepto y luego lo pasa a 3D."}
+                  ? quality ? tr("Unos 40 s (20 s sin calidad, con menos detalle).") : tr("Unos 20 s: modo rápido, con menos detalle.")
+                  : tr("Unos 2-3 min: primero dibuja el concepto y luego lo pasa a 3D.")}
             </small>
             <div className="spacer" />
             <button
               className="primary"
               onClick={submit}
               disabled={batch ? !jobs.length || jobs.some((j) => !j.path) : !prompt.trim() || !path.trim()}
-              title={batch && jobs.some((j) => !j.path) ? "Pon una carpeta o una ruta en cada línea" : undefined}
+              title={batch && jobs.some((j) => !j.path) ? tr("Pon una carpeta o una ruta en cada línea") : undefined}
             >
-              {batch ? `Generar ${jobs.length || ""}` : "Generar"}
+              {batch ? tr("Generar {0}", jobs.length || "") : tr("Generar")}
             </button>
           </div>
         </div>
         <div className={"asset-grid" + (tab === "3d" ? " models" : "")}>
           {list.filter((a) => a.tipo === tab).length === 0 && (
-            <p className="muted small">{tab === "3d" ? "Todavía no hay modelos 3D en este proyecto." : "Todavía no hay imágenes en este proyecto."}</p>
+            <p className="muted small">{tab === "3d" ? tr("Todavía no hay modelos 3D en este proyecto.") : tr("Todavía no hay imágenes en este proyecto.")}</p>
           )}
           {list.filter((a) => a.tipo === tab).map((a) => (
             <div className="asset-card" key={a.id}>
               <Thumb a={a} onOpen={setBig} onModel={setModel} />
               <div className="asset-meta">
-                <span className={"difficulty " + (a.tipo === "3d" ? "d-hard" : "d-easy")}>{a.tipo === "3d" ? "3D" : "Imagen"}</span>
+                <span className={"difficulty " + (a.tipo === "3d" ? "d-hard" : "d-easy")}>{a.tipo === "3d" ? "3D" : tr("Imagen")}</span>
                 <code title={a.ruta}>{a.ruta}</code>
               </div>
               <div className="card-prompt" title={a.prompt}>
                 {a.prompt}
               </div>
               <div className="muted small">
-                {new Date(a.fecha * 1000).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                {a.tarea && ` · tarea ${a.tarea}`}
-                {a.caras ? ` · ${a.caras} caras` : a.tam ? ` · ${a.tam}` : ""}
+                {new Date(a.fecha * 1000).toLocaleString(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                {a.tarea && tr(" · tarea {0}", a.tarea)}
+                {a.caras ? tr(" · {0} caras", a.caras) : a.tam ? ` · ${a.tam}` : ""}
               </div>
             </div>
           ))}
@@ -411,7 +411,7 @@ export function AssetsModal({
         <div className="row">
           <div className="spacer" />
           <button className="ghost" onClick={onClose}>
-            Cerrar
+            {tr("Cerrar")}
           </button>
         </div>
       </div>

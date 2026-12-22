@@ -95,7 +95,7 @@ pub fn ensure_ollama() -> anyhow::Result<()> {
         .unwrap_or(false);
     if !service {
         if !installed("ollama") {
-            anyhow::bail!("Ollama no está instalado; el agente local lo necesita");
+            crate::bail_txt!("Ollama no está instalado; el agente local lo necesita", "Ollama is not installed; the local agent needs it");
         }
         Command::new("ollama")
             .arg("serve")
@@ -103,7 +103,7 @@ pub fn ensure_ollama() -> anyhow::Result<()> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .map_err(|e| anyhow::anyhow!("no se pudo arrancar Ollama: {e}"))?;
+            .map_err(|e| crate::anyhow_txt!("no se pudo arrancar Ollama: {e}", "could not start Ollama: {e}"))?;
     }
     for _ in 0..40 {
         if ollama_up() {
@@ -111,7 +111,7 @@ pub fn ensure_ollama() -> anyhow::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    anyhow::bail!("Ollama no arrancó; ábrelo tú (systemctl --user start ollama) y reintenta")
+    crate::bail_txt!("Ollama no arrancó; ábrelo tú (systemctl --user start ollama) y reintenta", "Ollama did not start; open it yourself (systemctl --user start ollama) and try again")
 }
 
 fn installed(cmd: &str) -> bool {
@@ -125,9 +125,9 @@ fn installed(cmd: &str) -> bool {
 /// How to install an agent: Omarchy's own installer if it is there, else the official command.
 fn install_hint(agent: &str, command: &str) -> String {
     if agent != "claude" && installed("omarchy-install-ai-cli") {
-        return format!("instálalo con: omarchy-install-ai-cli {agent}");
+        return crate::txt!("instálalo con: omarchy-install-ai-cli {agent}", "install it with: omarchy-install-ai-cli {agent}");
     }
-    format!("instálalo con: {command}")
+    crate::txt!("instálalo con: {command}", "install it with: {command}")
 }
 
 #[derive(Serialize)]
@@ -160,13 +160,13 @@ pub fn status() -> Vec<AgentInfo> {
         },
         AgentInfo {
             id: "opencode",
-            name: "OpenCode · gratis",
+            name: crate::idioma::tr("OpenCode · gratis", "OpenCode · free"),
             ready: has_opencode,
             hint: install_hint("opencode", "npm install -g opencode-ai"),
         },
         AgentInfo {
             id: "kilo",
-            name: "Kilo · gratis",
+            name: crate::idioma::tr("Kilo · gratis", "Kilo · free"),
             ready: installed("kilo"),
             hint: install_hint("kilo", "npm install -g @kilocode/cli"),
         },
@@ -182,9 +182,9 @@ pub fn status() -> Vec<AgentInfo> {
             // Colmena starts Ollama itself when a local task begins.
             ready: has_opencode && (ollama_up || installed("ollama")),
             hint: if !has_opencode {
-                "Necesita OpenCode".into()
+                crate::idioma::tr("Necesita OpenCode", "Needs OpenCode").into()
             } else {
-                "Instala Ollama".into()
+                crate::idioma::tr("Instala Ollama", "Install Ollama").into()
             },
         },
     ]

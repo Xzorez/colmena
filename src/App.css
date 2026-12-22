@@ -209,7 +209,7 @@ main { display: grid; grid-template-rows: minmax(230px, 44%) 1fr; gap: var(--gap
 .column { display: flex; flex-direction: column; padding: 12px 10px 10px; }
 .column .label { padding: 0 2px; }
 .column.hot .label { color: var(--accent); }
-.cards { overflow-y: auto; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.cards { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; min-width: 0; }
 
 .card {
   background: var(--bg-light);
@@ -217,13 +217,14 @@ main { display: grid; grid-template-rows: minmax(230px, 44%) 1fr; gap: var(--gap
   border-radius: var(--radius);
   padding: 10px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   min-width: 0;
   transition: border-color 0.12s;
 }
 .card:hover { border-color: var(--island-border); }
 .card.s-waiting { border-color: var(--accent); }
-.card-top { display: flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--fg-dim); }
+.card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 10.5px; color: var(--fg-dim); }
 .card-top .status { white-space: nowrap; }
 .card-top .agent { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .card-title { font-weight: 700; line-height: 1.35; color: var(--fg-bright); overflow-wrap: anywhere; }
@@ -324,7 +325,7 @@ header .ghost.on { color: var(--accent); }
 }
 .pill.night { color: var(--magenta); border-color: color-mix(in srgb, var(--magenta) 50%, transparent); background: color-mix(in srgb, var(--magenta) 10%, transparent); }
 .pill.play { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); background: color-mix(in srgb, var(--green) 10%, transparent); }
-.card .usage { display: flex; gap: 10px; font-size: 10px; color: var(--muted); }
+.card .usage { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 10px; color: var(--muted); }
 .card .usage span + span::before { content: "· "; }
 .card.s-review { border-color: var(--yellow); }
 .dot.s-review { background: var(--yellow); animation: pulse 1.2s infinite; }

@@ -6,7 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 case $tipo in
   deb) apt-get update -q; apt-get install -yq ./paquetes/deb/*.deb; apt-get install -yq xvfb xauth x11-utils imagemagick procps; prog=(colmena) ;;
   rpm) dnf install -yq ./paquetes/rpm/*.rpm; dnf install -yq xorg-x11-server-Xvfb xwininfo ImageMagick procps-ng; prog=(colmena) ;;
-  appimage) apt-get update -q; apt-get install -yq xvfb xauth x11-utils imagemagick procps libgl1 libegl1 libgtk-3-0t64 libfontconfig1; chmod +x paquetes/appimage/*.AppImage
+  appimage) apt-get update -q; apt-get install -yq xvfb xauth x11-utils imagemagick procps libgl1 libegl1 libgles2 libgtk-3-0t64 libfontconfig1; chmod +x paquetes/appimage/*.AppImage
             prog=(paquetes/appimage/*.AppImage --appimage-extract-and-run) ;;
 esac
 # Lo que Colmena necesita por sí misma tiene que venir con el paquete.

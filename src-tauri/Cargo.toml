@@ -1,8 +1,9 @@
 [package]
 name = "colmena"
-version = "0.15.8"
-description = "A Tauri App"
-authors = ["you"]
+version = "0.16.0"
+description = "Un equipo de agentes de programación en una ventana"
+authors = ["xzorez"]
+license = "GPL-3.0-only"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Colmena",
-  "version": "0.15.8",
+  "version": "0.16.0",
   "identifier": "com.xzorez.colmena",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -25,7 +25,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["deb", "rpm", "appimage"],
+    "license": "GPL-3.0-only",
+    "licenseFile": "../LICENSE",
+    "category": "DeveloperTool",
+    "shortDescription": "Un equipo de agentes de programación en una ventana",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

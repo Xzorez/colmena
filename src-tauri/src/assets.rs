@@ -41,7 +41,20 @@ pub fn can_capture(project: &Path) -> bool {
 
 /// The tool can work: it is installed and so is ComfyUI.
 pub fn available() -> bool {
-    tool_path().exists() && home().join("Work/comfyui/main.py").exists()
+    tool_path().exists() && comfy_dir().is_some()
+}
+
+/// ComfyUI's folder: COMFY_DIR, or the usual places (the same list as herramientas/colmena-asset).
+fn comfy_dir() -> Option<PathBuf> {
+    let dirs = match std::env::var_os("COMFY_DIR") {
+        Some(d) => vec![PathBuf::from(d)],
+        None => ["Work/comfyui", "ComfyUI", "comfyui"].iter().map(|d| home().join(d)).collect(),
+    };
+    dirs.into_iter().find(|d| d.join("main.py").is_file())
+}
+
+fn comfy_url() -> String {
+    std::env::var("COMFY_URL").unwrap_or_else(|_| "http://127.0.0.1:8188".into())
 }
 
 /// What the agents and the orchestrator are told about the tools.
@@ -82,7 +95,7 @@ de unas capturas (ábrelas para mirarlas) y los errores del juego. Úsalo para c
 pub fn free_comfy() {
     let _ = Command::new("curl")
         .args(["-s", "-m", "3", "-X", "POST", "-H", "Content-Type: application/json",
-               "-d", r#"{"unload_models":true,"free_memory":true}"#, "http://127.0.0.1:8188/free"])
+               "-d", r#"{"unload_models":true,"free_memory":true}"#, &format!("{}/free", comfy_url())])
         .output();
 }
 

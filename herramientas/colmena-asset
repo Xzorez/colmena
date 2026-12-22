@@ -27,7 +27,8 @@ import uuid
 from pathlib import Path
 
 URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
-COMFY_DIR = Path(os.environ.get("COMFY_DIR", Path.home() / "Work/comfyui"))
+_SITIOS = [Path.home() / d for d in ("Work/comfyui", "ComfyUI", "comfyui")]
+COMFY_DIR = Path(os.environ.get("COMFY_DIR") or next((d for d in _SITIOS if (d / "main.py").is_file()), _SITIOS[0]))
 
 MODELO = "NoctQ_V4_fp16.safetensors"
 TEXTO = "qwen3vl_8b_int8_convrot.safetensors"

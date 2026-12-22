@@ -122,6 +122,14 @@ fn installed(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// How to install an agent: Omarchy's own installer if it is there, else the official command.
+fn install_hint(agent: &str, command: &str) -> String {
+    if agent != "claude" && installed("omarchy-install-ai-cli") {
+        return format!("instálalo con: omarchy-install-ai-cli {agent}");
+    }
+    format!("instálalo con: {command}")
+}
+
 #[derive(Serialize)]
 pub struct AgentInfo {
     pub id: &'static str,
@@ -148,25 +156,25 @@ pub fn status() -> Vec<AgentInfo> {
             id: "claude",
             name: "Claude Code",
             ready: installed("claude"),
-            hint: "Instala Claude Code".into(),
+            hint: install_hint("claude", "curl -fsSL https://claude.ai/install.sh | bash"),
         },
         AgentInfo {
             id: "opencode",
             name: "OpenCode · gratis",
             ready: has_opencode,
-            hint: "Instala OpenCode: omarchy-install-ai-cli opencode".into(),
+            hint: install_hint("opencode", "npm install -g opencode-ai"),
         },
         AgentInfo {
             id: "kilo",
             name: "Kilo · gratis",
             ready: installed("kilo"),
-            hint: "Instala Kilo: omarchy-install-ai-cli kilo".into(),
+            hint: install_hint("kilo", "npm install -g @kilocode/cli"),
         },
         AgentInfo {
             id: "codex",
             name: "Codex · ChatGPT",
             ready: installed("codex"),
-            hint: "Instala Codex: omarchy-install-ai-cli codex".into(),
+            hint: install_hint("codex", "npm install -g @openai/codex"),
         },
         AgentInfo {
             id: "local",

@@ -25,6 +25,11 @@ async fn agents_status() -> Vec<agents::AgentInfo> {
 }
 
 #[tauri::command]
+async fn system_check() -> Vec<agents::AgentInfo> {
+    agents::system_check()
+}
+
+#[tauri::command]
 async fn ollama_models() -> Vec<String> {
     agents::ollama_models()
 }
@@ -343,6 +348,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             system_theme,
             agents_status,
+            system_check,
             ollama_models,
             snapshot,
             task_diff,

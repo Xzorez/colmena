@@ -111,10 +111,24 @@ textarea { resize: vertical; line-height: 1.5; }
 .label .count { color: var(--muted); font-weight: 400; }
 
 /* ----------------------------------------------------------------- welcome */
-.welcome { height: 100%; display: grid; place-items: center; padding: var(--gap); }
-.welcome-card { max-width: 520px; padding: 36px; text-align: center; display: grid; gap: 22px; justify-items: center; }
+.welcome { height: 100%; display: grid; place-items: safe center; padding: var(--gap); overflow-y: auto; }
+.welcome-card { position: relative; width: min(640px, 100%); padding: 30px 36px; text-align: center; display: grid; gap: 20px; justify-items: center; }
 .welcome-card p { color: var(--fg-dim); line-height: 1.7; margin: 0; }
-.welcome-card button { padding: 9px 22px; }
+.welcome-card button.primary { padding: 9px 22px; }
+.setup-lang { position: absolute; top: 12px; right: 12px; }
+.setup { width: 100%; text-align: left; border: 1px solid var(--hairline); border-radius: var(--radius); }
+.setup header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--hairline); }
+.setup header h3 { margin: 0; }
+.setup-row { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--hairline); }
+.setup-row:last-child { border-bottom: 0; }
+.setup-row > .dot { margin-top: 4px; }
+.setup-row small { display: block; margin-top: 4px; color: var(--fg-dim); line-height: 1.5; }
+.setup-row small code { color: var(--accent); }
+.setup-state { color: var(--muted); }
+.setup-cmd { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.setup-cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 5px 8px; background: var(--bg-darker); }
+.welcome-card .setup-need { padding: 10px 14px; color: var(--yellow); }
+.welcome-card .setup-warn { text-align: left; padding-left: 12px; border-left: 2px solid var(--yellow); }
 .error { color: var(--red); }
 
 /* ------------------------------------------------------------------- shell */

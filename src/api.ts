@@ -228,17 +228,22 @@ export interface AgentInfo {
   name: string;
   ready: boolean;
   hint: string;
+  /** The command that installs it, if there is a single one. */
+  install: string | null;
 }
 
 let agentsCache: Promise<AgentInfo[]> | null = null;
 /** Agents with whether they can run now; refreshed at most every 15 s. */
-export function agentsStatus(): Promise<AgentInfo[]> {
-  if (!agentsCache) {
+export function agentsStatus(fresh = false): Promise<AgentInfo[]> {
+  if (fresh || !agentsCache) {
     agentsCache = invoke<AgentInfo[]>("agents_status");
     setTimeout(() => (agentsCache = null), 15000);
   }
   return agentsCache;
 }
+
+/** Programs Colmena itself cannot work without. */
+export const systemCheck = () => invoke<AgentInfo[]>("system_check");
 
 export function useAgentOptions(): [string, string][] {
   const [list, setList] = useState<AgentInfo[]>([]);

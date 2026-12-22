@@ -1,5 +1,27 @@
 /** English texts. The key is the Spanish text as written in the code; {0}, {1}… are its values. */
 const en: Record<string, string> = {
+  // Welcome screen
+  "Recomendado: el chat del orquestador y la revisión final lo necesitan. Usa tu cuenta de Claude.":
+    "Recommended: the orchestrator chat and the final review need it. Uses your Claude account.",
+  "Usa tu cuenta de ChatGPT.": "Uses your ChatGPT account.",
+  "Tiene modelos gratuitos.": "Has free models.",
+  "Tiene modelos gratuitos, con una cuenta gratuita.": "Has free models, with a free account.",
+  "Modelos en tu propio ordenador. Necesita OpenCode, Ollama y una gráfica con bastante memoria.":
+    "Models on your own computer. Needs OpenCode, Ollama and a graphics card with plenty of memory.",
+  "Copiado": "Copied",
+  "Copiar": "Copy",
+  "Tus agentes": "Your agents",
+  "Comprobando…": "Checking…",
+  "Volver a comprobar": "Check again",
+  "falta y es imprescindible": "missing and required",
+  "instalado": "installed",
+  "sin instalar": "not installed",
+  "Si es la primera vez, inicia sesión en una terminal con": "If this is your first time, sign in from a terminal with",
+  "Instala al menos un agente para empezar. Con Claude Code tienes todas las funciones.":
+    "Install at least one agent to start. Claude Code gives you every feature.",
+  "Antes de empezar:": "Before you start:",
+  "los agentes ejecutan órdenes en tu ordenador sin preguntarte y pueden tocar todo lo que puede tu usuario. Abre solo proyectos de confianza y con tu trabajo guardado en git.":
+    "agents run commands on your computer without asking, and can change anything your user can. Only open projects you trust, with your work committed to git.",
   // Main window
   "Pendientes": "Pending",
   "En curso": "In progress",

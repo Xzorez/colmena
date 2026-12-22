@@ -123,11 +123,36 @@ fn installed(cmd: &str) -> bool {
 }
 
 /// How to install an agent: Omarchy's own installer if it is there, else the official command.
-fn install_hint(agent: &str, command: &str) -> String {
+fn install_cmd(agent: &str, command: &str) -> String {
     if agent != "claude" && installed("omarchy-install-ai-cli") {
-        return crate::txt!("instálalo con: omarchy-install-ai-cli {agent}", "install it with: omarchy-install-ai-cli {agent}");
+        return format!("omarchy-install-ai-cli {agent}");
     }
-    crate::txt!("instálalo con: {command}", "install it with: {command}")
+    command.to_string()
+}
+
+fn cli(id: &'static str, name: &'static str, command: &str) -> AgentInfo {
+    let install = install_cmd(id, command);
+    AgentInfo {
+        id,
+        name,
+        ready: installed(id),
+        hint: crate::txt!("instálalo con: {install}", "install it with: {install}"),
+        install: Some(install),
+    }
+}
+
+/// The programs Colmena itself needs, whatever the agents.
+pub fn system_check() -> Vec<AgentInfo> {
+    ["git", "python3"]
+        .into_iter()
+        .map(|id| AgentInfo {
+            id,
+            name: id,
+            ready: installed(id),
+            hint: crate::txt!("Instala el paquete {id} de tu distribución", "Install your distribution's {id} package"),
+            install: None,
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -137,6 +162,8 @@ pub struct AgentInfo {
     pub ready: bool,
     /// What is missing when not ready.
     pub hint: String,
+    /// The command that installs it, if a single one is enough.
+    pub install: Option<String>,
 }
 
 pub fn ollama_models() -> Vec<String> {
@@ -152,30 +179,10 @@ pub fn status() -> Vec<AgentInfo> {
     let ollama_up = ollama_up();
     let has_opencode = installed("opencode");
     vec![
-        AgentInfo {
-            id: "claude",
-            name: "Claude Code",
-            ready: installed("claude"),
-            hint: install_hint("claude", "curl -fsSL https://claude.ai/install.sh | bash"),
-        },
-        AgentInfo {
-            id: "opencode",
-            name: crate::idioma::tr("OpenCode · gratis", "OpenCode · free"),
-            ready: has_opencode,
-            hint: install_hint("opencode", "npm install -g opencode-ai"),
-        },
-        AgentInfo {
-            id: "kilo",
-            name: crate::idioma::tr("Kilo · gratis", "Kilo · free"),
-            ready: installed("kilo"),
-            hint: install_hint("kilo", "npm install -g @kilocode/cli"),
-        },
-        AgentInfo {
-            id: "codex",
-            name: "Codex · ChatGPT",
-            ready: installed("codex"),
-            hint: install_hint("codex", "npm install -g @openai/codex"),
-        },
+        cli("claude", "Claude Code", "curl -fsSL https://claude.ai/install.sh | bash"),
+        cli("opencode", crate::idioma::tr("OpenCode · gratis", "OpenCode · free"), "npm install -g opencode-ai"),
+        cli("kilo", crate::idioma::tr("Kilo · gratis", "Kilo · free"), "npm install -g @kilocode/cli"),
+        cli("codex", "Codex · ChatGPT", "npm install -g @openai/codex"),
         AgentInfo {
             id: "local",
             name: "Local · Ollama",
@@ -186,6 +193,7 @@ pub fn status() -> Vec<AgentInfo> {
             } else {
                 crate::idioma::tr("Instala Ollama", "Install Ollama").into()
             },
+            install: (has_opencode && !installed("ollama")).then(|| "curl -fsSL https://ollama.com/install.sh | sh".into()),
         },
     ]
 }

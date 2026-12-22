@@ -317,7 +317,7 @@ impl Engine {
         if !mem.exists() {
             fs::write(
                 &mem,
-                "# Memoria compartida\n\nConvenciones, decisiones y trampas que todos los agentes deben conocer.\n\n",
+                crate::idioma::tr("# Memoria compartida\n\nConvenciones, decisiones y trampas que todos los agentes deben conocer.\n\n", "# Shared memory\n\nConventions, decisions and pitfalls every agent should know.\n\n"),
             )?;
         }
 
@@ -545,7 +545,7 @@ impl Engine {
         let t = i.title(id);
         i.need(Some(id), "failed", crate::txt!("«{t}» ha fallado: {why}", "“{t}” failed: {why}"));
         i.log(format!("Fallida: {t}: {why}"));
-        i.chat_note(format!("FALLÓ la tarea {id} «{t}»: {why}. Log: .colmena/run/{id}.log"), true);
+        i.chat_note(crate::txt!("FALLÓ la tarea {id} «{t}»: {why}. Log: .colmena/run/{id}.log", "Task {id} “{t}” FAILED: {why}. Log: .colmena/run/{id}.log"), true);
         if i.landing.as_deref() == Some(id) {
             i.landing = None;
         }
@@ -644,7 +644,7 @@ impl Engine {
                         ));
                     }
                     i.log(crate::txt!("Orquestador: {} tareas en el tablero", "Orchestrator: {} tasks on the board", tasks.len()));
-                    i.chat_note(format!("El planificador repartió «{}» en {} tareas", short(&objective, 100), tasks.len()), false);
+                    i.chat_note(crate::txt!("El planificador repartió «{}» en {} tareas", "The planner split “{}” into {} tasks", short(&objective, 100), tasks.len()), false);
                     i.save();
                 }
                 Err(err) => {
@@ -655,7 +655,7 @@ impl Engine {
                     }
                     i.need(None, "plan", crate::txt!("El orquestador no pudo planificar: {err:#}", "The orchestrator could not plan: {err:#}"));
                     i.log(format!("Orquestador: error: {err:#}"));
-                    i.chat_note(format!("El planificador NO pudo repartir «{}»: {err:#}", short(&objective, 100)), true);
+                    i.chat_note(crate::txt!("El planificador NO pudo repartir «{}»: {err:#}", "The planner could NOT split “{}”: {err:#}", short(&objective, 100)), true);
                 }
             }
             e.emit();
@@ -1037,9 +1037,9 @@ Reglas:\n\
                 let _ = k.kill();
             }
             i.set_status(id, Status::Landed, crate::idioma::tr("Sin errores que corregir", "No bugs to fix"));
-            i.chat_note(format!("OBJETIVO TERMINADO: «{t}» no encontró errores que corregir"), true);
+            i.chat_note(crate::txt!("OBJETIVO TERMINADO: «{t}» no encontró errores que corregir", "GOAL DONE: “{t}” found no bugs to fix"), true);
             if i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled)) {
-                i.chat_note("Todas las tareas del tablero están terminadas", true);
+                i.chat_note(crate::idioma::tr("Todas las tareas del tablero están terminadas", "Every task on the board is done"), true);
             }
             i.usage_queue.push(id.to_string());
             i.clear_needs(id);
@@ -1069,10 +1069,10 @@ Reglas:\n\
         i.set_status(id, Status::Waiting, crate::idioma::tr("Espera tu respuesta", "Waiting for your answer"));
         if dirty {
             i.need(Some(id), "stopped", crate::txt!("«{t}» se detuvo con cambios sin commit. Respóndele en su terminal o pulsa Entregar.", "“{t}” stopped with uncommitted changes. Answer in its terminal or click Deliver."));
-            i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
+            i.chat_note(crate::txt!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal", "Task {id} “{t}” stopped and is waiting for the user in its terminal"), false);
         } else {
             i.need(Some(id), "stopped", crate::txt!("«{t}» se detuvo y espera tu respuesta.", "“{t}” stopped and is waiting for your answer."));
-            i.chat_note(format!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal"), false);
+            i.chat_note(crate::txt!("La tarea {id} «{t}» se detuvo y espera al usuario en su terminal", "Task {id} “{t}” stopped and is waiting for the user in its terminal"), false);
         }
         i.save();
         drop(i);
@@ -1333,7 +1333,7 @@ Reglas:\n\
         drop(i);
         let e = self.clone();
         thread::spawn(move || {
-            e.chat_type("Colmena: hay novedades importantes del equipo. Cuéntamelas en pocas líneas y, si hace falta, propón el siguiente paso (no empieces trabajo grande sin preguntarme).");
+            e.chat_type(crate::idioma::tr("Colmena: hay novedades importantes del equipo. Cuéntamelas en pocas líneas y, si hace falta, propón el siguiente paso (no empieces trabajo grande sin preguntarme).", "Colmena: there is important news from the team. Tell me in a few lines and, if needed, suggest the next step (do not start big work without asking me)."));
             thread::sleep(Duration::from_millis(400));
             e.chat_type("\r");
         });
@@ -2063,12 +2063,12 @@ Colmena will not use {name} for {hours} h.",
         i.log(format!("Integrada en {main}: {}", task.title));
         let capture = crate::assets::can_capture(project);
         if task.final_review {
-            i.chat_note(format!("OBJETIVO TERMINADO: se integró «{}», con sus correcciones", task.title), true);
+            i.chat_note(crate::txt!("OBJETIVO TERMINADO: se integró «{}», con sus correcciones", "GOAL DONE: “{}” was merged, with its fixes", task.title), true);
         } else {
-            i.chat_note(format!("Integrada la tarea {id} «{}»", task.title), false);
+            i.chat_note(crate::txt!("Integrada la tarea {id} «{}»", "Merged task {id} “{}”", task.title), false);
         }
         if i.board.tasks.iter().all(|t| matches!(t.status, Status::Landed | Status::Cancelled)) {
-            i.chat_note("Todas las tareas del tablero están terminadas", true);
+            i.chat_note(crate::idioma::tr("Todas las tareas del tablero están terminadas", "Every task on the board is done"), true);
         }
         i.save();
         drop(i);
@@ -2160,7 +2160,7 @@ Colmena will not use {name} for {hours} h.",
             }
             if !ok.is_empty() {
                 let mut i = e.lock();
-                i.chat_note(format!("El usuario generó desde Colmena: {}", ok.join(", ")), false);
+                i.chat_note(crate::txt!("El usuario generó desde Colmena: {}", "The user generated from Colmena: {}", ok.join(", ")), false);
                 if ok.len() + failed.len() > 1 {
                     i.notify(crate::txt!("Lote de assets terminado: {} listos{}", "Asset batch finished: {} ready{}", ok.len(), if failed.is_empty() { String::new() } else { crate::txt!(", {} fallaron", ", {} failed", failed.len()) }));
                 }
@@ -2189,7 +2189,7 @@ Colmena will not use {name} for {hours} h.",
             match out {
                 Ok(o) if o.status.success() => {
                     let text = String::from_utf8_lossy(&o.stdout).into_owned();
-                    let errors = !text.contains("no escribió errores");
+                    let errors = !(text.contains("no escribió errores") || text.contains("wrote no errors"));
                     i.log(crate::txt!("Capturas: {note}{}", "Screenshots: {note}{}", if errors { crate::idioma::tr(" (el juego escribió errores)", " (the game wrote errors)") } else { "" }));
                 }
                 Ok(o) => {
@@ -2392,7 +2392,7 @@ Colmena will not use {name} for {hours} h.",
             i.needs.retain(|n| n.kind != "install_wait");
             if ok {
                 i.log(format!("Instalado: {name}"));
-                i.chat_note(format!("Colmena instaló {name} con lo último integrado"), false);
+                i.chat_note(crate::txt!("Colmena instaló {name} con lo último integrado", "Colmena installed {name} with the latest merged work"), false);
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
                 i.need(None, "installed", crate::txt!("{name} está instalado con lo último que hizo el equipo.", "{name} is installed with the team's latest work."));
                 notify(&crate::txt!("{name} instalado", "{name} installed"), crate::idioma::tr("El equipo terminó y Colmena lo ha instalado.", "The team finished and Colmena has installed it."));
@@ -2401,7 +2401,7 @@ Colmena will not use {name} for {hours} h.",
                 i.board.installed_head.clear();
                 i.needs.retain(|n| n.kind != "install" && n.kind != "installed");
                 i.log(crate::txt!("Falló la instalación de {name}", "The installation of {name} failed"));
-                i.chat_note(format!("FALLÓ la instalación de {name}:\n{}", tail(&strip_ansi(&text), 800)), true);
+                i.chat_note(crate::txt!("FALLÓ la instalación de {name}:\n{}", "The installation of {name} FAILED:\n{}", tail(&strip_ansi(&text), 800)), true);
                 i.need(None, "install", crate::txt!("No se pudo instalar {name}:\n{}", "Could not install {name}:\n{}", tail(&strip_ansi(&text), 1500)));
                 notify(&crate::txt!("No se pudo instalar {name}", "Could not install {name}"), crate::idioma::tr("Mira el aviso en Colmena.", "See the notice in Colmena."));
             }
@@ -2421,7 +2421,7 @@ Colmena will not use {name} for {hours} h.",
             let a = t.attempts;
             let title = t.title.clone();
             i.log(format!("Devuelta ({a}/{max}): {title}: {reason}"));
-            i.chat_note(format!("Devuelta a su agente ({a}/{max}) la tarea {id} «{title}»: {reason}"), false);
+            i.chat_note(crate::txt!("Devuelta a su agente ({a}/{max}) la tarea {id} «{title}»: {reason}", "Task {id} “{title}” sent back to its agent ({a}/{max}): {reason}"), false);
             (i.project.clone(), a, max, title)
         };
         let Some(project) = project else { return };

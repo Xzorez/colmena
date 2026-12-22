@@ -92,3 +92,9 @@ La clave es siempre el texto en español. En la interfaz, `tr("texto")` busca en
 `bail_txt!`, `anyhow_txt!` e `idioma::tr("es", "en")` llevan los dos juntos. El idioma se guarda en `idioma`, en la carpeta de
 configuración; la primera vez se toma del sistema. Las instrucciones a los agentes siguen en español, con un aviso de responder en
 inglés (`idioma::prompt_hint`). No uses `tr()` en identificadores internos (`"tareas"`, `"agentes"`).
+Las herramientas de Python llevan `T("es", "en")` y su ayuda en `AYUDA_EN`; el idioma sale de `COLMENA_IDIOMA` o del mismo archivo.
+
+## Primer arranque (0.18.0)
+
+Sin proyecto abierto se ve `src/Bienvenida.tsx`: qué agentes hay instalados, la orden para instalar los que faltan (`AgentInfo.install`)
+y lo imprescindible (`system_check`: git y python3). No deja abrir un proyecto sin al menos un agente. No comprueba si has iniciado sesión.

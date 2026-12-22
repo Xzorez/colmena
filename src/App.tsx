@@ -1,3 +1,4 @@
+import Bienvenida from "./Bienvenida";
 import { tr, locale, cambiarIdioma, idiomaActual, type Idioma } from "./idioma";
 import { useEffect, useMemo, useState } from "react";
 import { lazy, Suspense } from "react";
@@ -107,20 +108,15 @@ export default function App() {
 
   if (!snap.project) {
     return (
-      <div className="welcome">
-        <div className="welcome-card island">
-          <div className="brand big">
+      <Bienvenida
+        brand={
+          <>
             <Hex size={44} /> Colmena
-          </div>
-          <p>
-            {tr("Tu equipo de agentes de programación. Das un objetivo, el orquestador lo reparte en tareas y cada agente trabaja en su propia rama. Colmena integra el trabajo, lo comprueba y te deja el push a ti.")}
-          </p>
-          <button className="primary" onClick={chooseProject}>
-            {tr("Abrir un proyecto")}
-          </button>
-          {error && <div className="error">{error}</div>}
-        </div>
-      </div>
+          </>
+        }
+        error={error}
+        onOpen={chooseProject}
+      />
     );
   }
 

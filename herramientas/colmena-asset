@@ -26,6 +26,41 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+
+def _ingles():
+    """El idioma elegido en Colmena (COLMENA_IDIOMA manda); sin elegir, el del sistema."""
+    idioma = os.environ.get("COLMENA_IDIOMA", "")
+    if not idioma:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        try:
+            idioma = (base / "com.xzorez.colmena/idioma").read_text().strip()
+        except OSError:
+            pass
+    if idioma not in ("es", "en"):
+        sistema = next((v for v in map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG")) if v), "")
+        idioma = "es" if sistema.startswith("es") else "en"
+    return idioma == "en"
+
+
+INGLES = _ingles()
+
+
+def T(es, en):
+    return en if INGLES else es
+
+
+AYUDA_EN = """colmena-asset: game assets with the local AI (ComfyUI).
+
+  colmena-asset imagen "description" -o assets/icons/wood.png [--tam 256x256] [--transparente]
+  colmena-asset 3d "description" -o assets/models/foundry.glb [--caras 10000]
+  colmena-asset 3d --imagen concept.png -o assets/models/foundry.glb
+
+imagen: an image, with NoctQ (Qwen-Image 2.1); real transparency with --transparente.
+3d: a model, with Pixal3D (image → mesh with PBR textures), reduced to low-poly, as GLB.
+Everything is drawn in the project's common style (colmena-asset estilo "…"), so the assets match.
+What is generated is added to the project's gallery (.colmena/assets) so Colmena can show it.
+"""
+
 URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
 _SITIOS = [Path.home() / d for d in ("Work/comfyui", "ComfyUI", "comfyui")]
 COMFY_DIR = Path(os.environ.get("COMFY_DIR") or next((d for d in _SITIOS if (d / "main.py").is_file()), _SITIOS[0]))
@@ -59,13 +94,13 @@ def disponible():
 def asegurar_comfy():
     if disponible():
         return
-    aviso("Arrancando ComfyUI…")
+    aviso(T("Arrancando ComfyUI…", "Starting ComfyUI…"))
     subprocess.run(["systemctl", "--user", "start", "comfyui"], check=False)
     for _ in range(120):
         if disponible():
             return
         time.sleep(1)
-    sys.exit("ComfyUI no arrancó (systemctl --user status comfyui)")
+    sys.exit(T("ComfyUI no arrancó (systemctl --user status comfyui)", "ComfyUI did not start (systemctl --user status comfyui)"))
 
 
 ESTADO = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "colmena-asset/ultimo"
@@ -105,19 +140,19 @@ def ejecutar(grafo):
     try:
         pid = json.load(urllib.request.urlopen(req))["prompt_id"]
     except urllib.error.HTTPError as e:
-        sys.exit(f"ComfyUI rechazó el trabajo: {e.read().decode()[:1500]}")
+        sys.exit(T(f"ComfyUI rechazó el trabajo: {e.read().decode()[:1500]}", f"ComfyUI rejected the job: {e.read().decode()[:1500]}"))
     inicio = time.time()
     while True:
         try:
             historial = json.load(urllib.request.urlopen(f"{URL}/history/{pid}"))
         except (urllib.error.URLError, OSError):
-            sys.exit("ComfyUI se cerró a mitad del trabajo (¿sin memoria? mira journalctl --user -u comfyui). "
-                     "Vuelve a intentarlo con menos programas abiertos.")
+            sys.exit(T("ComfyUI se cerró a mitad del trabajo (¿sin memoria? mira journalctl --user -u comfyui). "
+                     "Vuelve a intentarlo con menos programas abiertos.", "ComfyUI closed halfway through the job (out of memory? see journalctl --user -u comfyui). Try again with fewer programs open."))
         if pid in historial:
             estado = historial[pid]["status"]
             if estado.get("status_str") == "error":
                 msgs = [m[1].get("exception_message", "") for m in estado.get("messages", []) if m[0] == "execution_error"]
-                sys.exit("ComfyUI falló: " + ("; ".join(msgs) or "error desconocido"))
+                sys.exit(T("ComfyUI falló: ", "ComfyUI failed: ") + ("; ".join(msgs) or T("error desconocido", "unknown error")))
             archivos = []
             for salida in historial[pid]["outputs"].values():
                 for lista in salida.values():
@@ -125,7 +160,7 @@ def ejecutar(grafo):
                         for f in lista:
                             if isinstance(f, dict) and "filename" in f:
                                 archivos.append(COMFY_DIR / f.get("type", "output") / f.get("subfolder", "") / f["filename"])
-            aviso(f"Hecho en {time.time() - inicio:.0f} s")
+            aviso(T(f"Hecho en {time.time() - inicio:.0f} s", f"Done in {time.time() - inicio:.0f} s"))
             PROGRESO.cerrar_etapa()
             return archivos
         delante = posicion_en_cola(pid)
@@ -206,7 +241,7 @@ class Progreso:
 
     def en_cola(self, delante):
         self.reloj = None
-        self.datos.update(estado="cola", fase=f"Esperando turno en ComfyUI ({delante} delante)" if delante else "Esperando turno en ComfyUI")
+        self.datos.update(estado="cola", fase=T(f"Esperando turno en ComfyUI ({delante} delante)", f"Waiting in ComfyUI's queue ({delante} ahead)") if delante else T("Esperando turno en ComfyUI", "Waiting in ComfyUI's queue"))
         self.escribir()
 
     def avanzar(self):
@@ -460,18 +495,18 @@ def tamano(texto):
         assert 16 <= a <= 2048 and 16 <= b <= 2048
         return a, b
     except (ValueError, AssertionError):
-        sys.exit(f"Tamaño no válido: {texto} (usa por ejemplo 512x512, entre 16 y 2048)")
+        sys.exit(T(f"Tamaño no válido: {texto} (usa por ejemplo 512x512, entre 16 y 2048)", f"Invalid size: {texto} (use for example 512x512, between 16 and 2048)"))
 
 
 def generar_imagen(prompt, destino: Path, ancho, alto, transparente, calidad, refs, semilla, etapa=(0, 100, "Dibujando la imagen")):
     texto = f"{RGBA_INICIO}{prompt}{RGBA_FIN}" if transparente else prompt
     PROGRESO.fase("imagen-calidad" if calidad else "imagen-rapida", *etapa)
     asegurar_comfy()
-    aviso(f"Generando imagen {ancho}x{alto}{' transparente' if transparente else ''} ({'calidad' if calidad else 'rápida'})…")
+    aviso(T(f"Generando imagen {ancho}x{alto}{' transparente' if transparente else ''} ({'calidad' if calidad else 'rápida'})…", f"Generating image {ancho}x{alto}{' transparent' if transparente else ''} ({'quality' if calidad else 'fast'})…"))
     preparar("imagen")
     archivos = ejecutar(grafo_imagen(texto, ancho, alto, semilla, calidad, refs, "colmena/imagen"))
     if not archivos:
-        sys.exit("ComfyUI no devolvió ninguna imagen")
+        sys.exit(T("ComfyUI no devolvió ninguna imagen", "ComfyUI returned no image"))
     destino.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(archivos[0], destino)
     return destino
@@ -482,7 +517,7 @@ def cmd_imagen(a):
     refs = [Path(r) for r in a.ref]
     for r in refs:
         if not r.is_file():
-            sys.exit(f"No existe la referencia {r}")
+            sys.exit(T(f"No existe la referencia {r}", f"The reference {r} does not exist"))
     semilla = a.semilla if a.semilla is not None else random.randrange(2**32)
     out, solo = salida(a)
     PROGRESO.empezar("imagen", None if solo else out, a.descripcion)
@@ -491,7 +526,7 @@ def cmd_imagen(a):
                       solo_galeria=solo, etiqueta=a.etiqueta)
     if solo:
         shutil.rmtree(destino.parent, ignore_errors=True)
-        print(f"Guardada en la galería ({carpeta})")
+        print(T(f"Guardada en la galería ({carpeta})", f"Saved in the gallery ({carpeta})"))
     else:
         print(destino)
 
@@ -504,7 +539,7 @@ def normalizar_glb(ruta: Path, huella: float):
     magia, version, _ = struct.unpack_from("<III", datos, 0)
     largo_json, tipo = struct.unpack_from("<II", datos, 12)
     if magia != 0x46546C67 or tipo != 0x4E4F534A:
-        raise ValueError("no es un GLB")
+        raise ValueError(T("no es un GLB", "not a GLB"))
     gltf = json.loads(datos[20:20 + largo_json])
     resto = bytes(datos[20 + largo_json:])
     escena = gltf["scenes"][gltf.get("scene", 0)]
@@ -513,7 +548,7 @@ def normalizar_glb(ruta: Path, huella: float):
     def recorrer(n):
         nodo = gltf["nodes"][n]
         if any(k in nodo for k in ("matrix", "rotation", "scale", "translation")):
-            raise ValueError("el GLB ya tiene transformaciones")
+            raise ValueError(T("el GLB ya tiene transformaciones", "the GLB already has transforms"))
         if "mesh" in nodo:
             for prim in gltf["meshes"][nodo["mesh"]]["primitives"]:
                 acc = gltf["accessors"][prim["attributes"]["POSITION"]]
@@ -527,7 +562,7 @@ def normalizar_glb(ruta: Path, huella: float):
         recorrer(n)
     lado = max(maximo[0] - minimo[0], maximo[2] - minimo[2])
     if lado <= 0:
-        raise ValueError("modelo vacío")
+        raise ValueError(T("modelo vacío", "empty model"))
     k = huella / lado
     centro_x, centro_z = (minimo[0] + maximo[0]) / 2, (minimo[2] + maximo[2]) / 2
     gltf["nodes"].append({"name": "colmena_raiz", "children": list(escena["nodes"]), "scale": [k, k, k],
@@ -543,7 +578,7 @@ def normalizar_glb(ruta: Path, huella: float):
 def cmd_3d(a):
     destino, solo = salida(a)
     if destino.suffix.lower() != ".glb":
-        sys.exit("La salida del 3D tiene que ser un .glb")
+        sys.exit(T("La salida del 3D tiene que ser un .glb", "The 3D output has to be a .glb"))
     semilla = a.semilla if a.semilla is not None else random.randrange(2**31)
     PROGRESO.empezar("3d", None if solo else destino, a.descripcion or "")
     # Split of the bar between the concept drawing and the 3D conversion, from how long each took before.
@@ -553,7 +588,7 @@ def cmd_3d(a):
     if a.imagen:
         imagen = Path(a.imagen)
         if not imagen.is_file():
-            sys.exit(f"No existe la imagen {imagen}")
+            sys.exit(T(f"No existe la imagen {imagen}", f"The image {imagen} does not exist"))
         prompt = a.descripcion or ""
     elif a.descripcion:
         # Primero el concepto con NoctQ. Va a la galería (no al proyecto): sirve para repetir o retocar.
@@ -564,33 +599,33 @@ def cmd_3d(a):
                        (0, corte, "Dibujando el concepto"))
         prompt = a.descripcion
     else:
-        sys.exit("Da una descripción o --imagen")
+        sys.exit(T("Da una descripción o --imagen", "Give a description or --imagen"))
     asegurar_comfy()
-    aviso(f"Convirtiendo a 3D con Pixal3D (~{a.caras} caras, textura {a.textura}px)… tarda unos minutos")
+    aviso(T(f"Convirtiendo a 3D con Pixal3D (~{a.caras} caras, textura {a.textura}px)… tarda unos minutos", f"Turning it into 3D with Pixal3D (~{a.caras} faces, {a.textura}px texture)… this takes a few minutes"))
     preparar("3d")
     PROGRESO.fase("3d", corte, 99, "Convirtiendo a 3D (malla y texturas)")
     archivos = ejecutar(grafo_3d(subir(imagen), semilla, a.caras, a.textura, a.detalle, "colmena/3d"))
     glb = [f for f in archivos if f.suffix.lower() == ".glb"]
     vista = next((f for f in archivos if f.suffix.lower() == ".png"), None)
     if not glb:
-        sys.exit(f"ComfyUI no devolvió ningún .glb ({archivos})")
+        sys.exit(T(f"ComfyUI no devolvió ningún .glb ({archivos})", f"ComfyUI returned no .glb ({archivos})"))
     destino.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(glb[0], destino)
     if a.huella > 0:
         try:
             ancho, alto, fondo = normalizar_glb(destino, a.huella)
-            aviso(f"Modelo apoyado en el suelo y centrado: {ancho} × {fondo} de planta, {alto} de alto (unidades del juego)")
+            aviso(T(f"Modelo apoyado en el suelo y centrado: {ancho} × {fondo} de planta, {alto} de alto (unidades del juego)", f"Model centered and resting on the ground: {ancho} × {fondo} from above, {alto} high (game units)"))
         except (ValueError, KeyError, struct.error) as e:
-            aviso(f"No se pudo normalizar el modelo ({e}); se deja como salió")
+            aviso(T(f"No se pudo normalizar el modelo ({e}); se deja como salió", f"Could not normalize the model ({e}); leaving it as generated"))
     carpeta = apuntar("3d", destino, prompt, semilla, {"caras": a.caras}, {"vista": vista, "concepto": imagen},
                       solo_galeria=solo, etiqueta=a.etiqueta)
     if vista:
-        aviso(f"Vista previa (4 lados): {vista}")
+        aviso(T(f"Vista previa (4 lados): {vista}", f"Preview (4 sides): {vista}"))
     if not a.imagen:
         shutil.rmtree(imagen.parent, ignore_errors=True)
     if solo:
         shutil.rmtree(destino.parent, ignore_errors=True)
-        print(f"Guardado en la galería ({carpeta})")
+        print(T(f"Guardado en la galería ({carpeta})", f"Saved in the gallery ({carpeta})"))
     else:
         print(destino)
 
@@ -598,53 +633,53 @@ def cmd_3d(a):
 def cmd_estilo(a):
     ruta = estilo_path()
     if not ruta:
-        sys.exit("No estás dentro de un proyecto (repositorio git)")
+        sys.exit(T("No estás dentro de un proyecto (repositorio git)", "You are not inside a project (git repository)"))
     if a.texto is None:
-        print(ruta.read_text(encoding="utf-8").strip() if ruta.is_file() else "(sin estilo de proyecto)")
+        print(ruta.read_text(encoding="utf-8").strip() if ruta.is_file() else T("(sin estilo de proyecto)", "(no project style)"))
         return
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text(a.texto.strip() + "\n", encoding="utf-8")
-    print(f"Estilo del proyecto guardado en {ruta}")
+    print(T(f"Estilo del proyecto guardado en {ruta}", f"Project style saved in {ruta}"))
 
 
 def main():
-    p = argparse.ArgumentParser(prog="colmena-asset", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="colmena-asset", description=T(__doc__, AYUDA_EN), formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="orden", required=True)
 
-    i = sub.add_parser("imagen", help="icono, sprite, textura, fondo, UI… (PNG)")
-    i.add_argument("descripcion", help="qué dibujar, en inglés da mejores resultados; incluye el estilo")
-    i.add_argument("-o", help="ruta del PNG a crear (dentro del proyecto); sin -o va solo a la galería")
-    i.add_argument("--etiqueta", help="marca la entrada de la galería (Colmena la usa para saber de dónde salió)")
-    i.add_argument("--tam", default="1024x1024", help="ANCHOxALTO final (por defecto 1024x1024)")
-    i.add_argument("--transparente", action="store_true", help="fondo transparente (iconos, sprites, UI)")
+    i = sub.add_parser("imagen", help=T("icono, sprite, textura, fondo, UI… (PNG)", "icon, sprite, texture, background, UI… (PNG)"))
+    i.add_argument("descripcion", help=T("qué dibujar, en inglés da mejores resultados; incluye el estilo", "what to draw, best in English; include the style"))
+    i.add_argument("-o", help=T("ruta del PNG a crear (dentro del proyecto); sin -o va solo a la galería", "path of the PNG to create (inside the project); without -o it only goes to the gallery"))
+    i.add_argument("--etiqueta", help=T("marca la entrada de la galería (Colmena la usa para saber de dónde salió)", "tags the gallery entry (Colmena uses it to know where it came from)"))
+    i.add_argument("--tam", default="1024x1024", help=T("ANCHOxALTO final (por defecto 1024x1024)", "final WIDTHxHEIGHT (default 1024x1024)"))
+    i.add_argument("--transparente", action="store_true", help=T("fondo transparente (iconos, sprites, UI)", "transparent background (icons, sprites, UI)"))
     i.add_argument("--ref", action="append", default=[],
-                   help="partir de esta imagen: variantes del MISMO objeto (nivel 2, otro color, dañado…). "
-                        "Para que casen objetos distintos no uses --ref: ya se aplica el estilo del proyecto")
-    i.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
+                   help=T("partir de esta imagen: variantes del MISMO objeto (nivel 2, otro color, dañado…). "
+                        "Para que casen objetos distintos no uses --ref: ya se aplica el estilo del proyecto", "start from this image: variants of the SAME object (level 2, another color, damaged…). To make different objects match do not use --ref: the project style is already applied"))
+    i.add_argument("--sin-estilo", action="store_true", help=T("no añadir el estilo del proyecto", "do not add the project style"))
     # Quality is the default: the 8-step fast mode loses detail and makes the 3D concepts look odd.
-    i.add_argument("--calidad", dest="calidad", action="store_true", default=True, help="25 pasos (por defecto, ~40 s)")
-    i.add_argument("--rapida", dest="calidad", action="store_false", help="8 pasos: ~20 s pero con menos detalle (solo para pruebas)")
+    i.add_argument("--calidad", dest="calidad", action="store_true", default=True, help=T("25 pasos (por defecto, ~40 s)", "25 steps (default, ~40 s)"))
+    i.add_argument("--rapida", dest="calidad", action="store_false", help=T("8 pasos: ~20 s pero con menos detalle (solo para pruebas)", "8 steps: ~20 s but less detail (only for tests)"))
     i.add_argument("--semilla", type=int)
     i.set_defaults(fn=cmd_imagen)
 
-    d = sub.add_parser("3d", help="modelo 3D low-poly con texturas (GLB) desde una descripción o una imagen")
-    d.add_argument("descripcion", nargs="?", help="qué modelar (se dibuja primero con NoctQ)")
-    d.add_argument("-o", help="ruta del .glb a crear; sin -o va solo a la galería")
-    d.add_argument("--etiqueta", help="marca la entrada de la galería")
+    d = sub.add_parser("3d", help=T("modelo 3D low-poly con texturas (GLB) desde una descripción o una imagen", "low-poly 3D model with textures (GLB) from a description or an image"))
+    d.add_argument("descripcion", nargs="?", help=T("qué modelar (se dibuja primero con NoctQ)", "what to model (NoctQ draws it first)"))
+    d.add_argument("-o", help=T("ruta del .glb a crear; sin -o va solo a la galería", "path of the .glb to create; without -o it only goes to the gallery"))
+    d.add_argument("--etiqueta", help=T("marca la entrada de la galería", "tags the gallery entry"))
     d.add_argument("--huella", type=float, default=1.0,
-                   help="lado mayor en planta, en unidades del juego (por defecto 1 = una casilla); 0 = no tocar")
-    d.add_argument("--imagen", help="usar esta imagen (un objeto entero, centrado) en vez de dibujarla")
-    d.add_argument("--caras", type=int, default=10000, help="caras del modelo final (por defecto 10000, low-poly)")
-    d.add_argument("--textura", type=int, default=2048, choices=[512, 1024, 2048], help="lado de la textura (por defecto 2048)")
-    d.add_argument("--detalle", type=int, default=1024, choices=[1024, 1536], help="resolución interna (1536: más fino, más VRAM)")
-    d.add_argument("--calidad", dest="calidad", action="store_true", default=True, help="concepto con 25 pasos (por defecto)")
-    d.add_argument("--rapida", dest="calidad", action="store_false", help="concepto con 8 pasos: más rápido, peor modelo")
+                   help=T("lado mayor en planta, en unidades del juego (por defecto 1 = una casilla); 0 = no tocar", "longest side seen from above, in game units (default 1 = one tile); 0 = leave as is"))
+    d.add_argument("--imagen", help=T("usar esta imagen (un objeto entero, centrado) en vez de dibujarla", "use this image (one whole object, centered) instead of drawing it"))
+    d.add_argument("--caras", type=int, default=10000, help=T("caras del modelo final (por defecto 10000, low-poly)", "faces of the final model (default 10000, low-poly)"))
+    d.add_argument("--textura", type=int, default=2048, choices=[512, 1024, 2048], help=T("lado de la textura (por defecto 2048)", "texture side (default 2048)"))
+    d.add_argument("--detalle", type=int, default=1024, choices=[1024, 1536], help=T("resolución interna (1536: más fino, más VRAM)", "internal resolution (1536: finer, more VRAM)"))
+    d.add_argument("--calidad", dest="calidad", action="store_true", default=True, help=T("concepto con 25 pasos (por defecto)", "concept with 25 steps (default)"))
+    d.add_argument("--rapida", dest="calidad", action="store_false", help=T("concepto con 8 pasos: más rápido, peor modelo", "concept with 8 steps: faster, worse model"))
     d.add_argument("--semilla", type=int)
-    d.add_argument("--sin-estilo", action="store_true", help="no añadir el estilo del proyecto")
+    d.add_argument("--sin-estilo", action="store_true", help=T("no añadir el estilo del proyecto", "do not add the project style"))
     d.set_defaults(fn=cmd_3d)
 
-    e = sub.add_parser("estilo", help="ver o fijar el estilo común de los assets del proyecto")
-    e.add_argument("texto", nargs="?", help="p. ej. 'stylized low-poly, warm hand-painted colors, soft lighting' (sin texto: lo muestra)")
+    e = sub.add_parser("estilo", help=T("ver o fijar el estilo común de los assets del proyecto", "show or set the common style of the project's assets"))
+    e.add_argument("texto", nargs="?", help=T("p. ej. 'stylized low-poly, warm hand-painted colors, soft lighting' (sin texto: lo muestra)", "e.g. 'stylized low-poly, warm hand-painted colors, soft lighting' (no text: shows it)"))
     e.set_defaults(fn=cmd_estilo)
 
     a = p.parse_args()

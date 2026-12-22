@@ -4,6 +4,8 @@
 
 A team of coding agents in one window. You give Colmena a goal; it splits the goal into tasks and hands them to several agents (Claude Code, Codex, OpenCode, Kilo or a local model through Ollama) that work at the same time, each in its own git branch and worktree. Colmena merges the results locally one by one, runs your test command after each merge, and sends the work back to the agent if it fails.
 
+**[Website and downloads](https://xzorez.github.io/colmena/)**
+
 > **Status: early.** Linux only. The interface is in English and Spanish.
 
 ![The team at work: task board, two agents and the orchestrator chat](docs/imagenes/equipo-en.png)

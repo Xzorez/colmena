@@ -14,6 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Public id of the "Colmena" application in Discord's developer portal (not a secret).
 /// Empty: the feature stays off. COLMENA_DISCORD_ID overrides it for testing.
 const APP_ID: &str = "1585036431527518308";
+/// Where the button, the title and the picture of the card lead.
+const WEB: &str = "https://xzorez.github.io/colmena/";
 /// Discord accepts 5 updates every 20 s.
 const EVERY: Duration = Duration::from_secs(5);
 const HANDSHAKE: u32 = 0;
@@ -104,9 +106,11 @@ fn publish(s: &mut UnixStream, p: Option<&Presence>, since: u64) -> Result<()> {
     let activity = p.map(|p| {
         json!({
             "details": p.details,
+            "details_url": WEB,
             "state": p.state,
             "timestamps": {"start": since * 1000},
-            "assets": {"large_image": "colmena", "large_text": "Colmena"},
+            "assets": {"large_image": "colmena", "large_text": "Colmena", "large_url": WEB},
+            "buttons": [{"label": crate::idioma::tr("Conocer Colmena", "Discover Colmena"), "url": WEB}],
         })
     });
     let nonce = uuid::Uuid::new_v4().to_string();
@@ -192,6 +196,7 @@ mod tests {
         assert_eq!(hello, json!({"v": 1, "client_id": "123"}));
         assert_eq!(set["args"]["activity"]["state"], "1 agente trabajando · 0/2 tareas");
         assert_eq!(set["args"]["activity"]["timestamps"]["start"], 10_000);
+        assert_eq!(set["args"]["activity"]["buttons"][0]["url"], WEB);
         assert!(bad["args"]["activity"].is_null());
     }
 }

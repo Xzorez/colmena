@@ -4,6 +4,8 @@
 
 Un equipo de agentes de programación en una ventana. Le das un objetivo a Colmena, lo divide en tareas y las reparte entre varios agentes (Claude Code, Codex, OpenCode, Kilo o un modelo local con Ollama) que trabajan a la vez, cada uno en su rama y su worktree de git. Colmena integra los resultados en local uno a uno, pasa tus pruebas después de cada integración y, si fallan, devuelve el trabajo al agente.
 
+**[Web y descargas](https://xzorez.github.io/colmena/es/)**
+
 > **Estado: en sus inicios.** Solo Linux. Interfaz en español e inglés.
 
 ![El equipo trabajando: tablero de tareas, dos agentes y el chat del orquestador](docs/imagenes/equipo-es.png)

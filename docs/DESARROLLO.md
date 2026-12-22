@@ -98,3 +98,9 @@ Las herramientas de Python llevan `T("es", "en")` y su ayuda en `AYUDA_EN`; el i
 
 Sin proyecto abierto se ve `src/Bienvenida.tsx`: qué agentes hay instalados, la orden para instalar los que faltan (`AgentInfo.install`)
 y lo imprescindible (`system_check`: git y python3). No deja abrir un proyecto sin al menos un agente. No comprueba si has iniciado sesión.
+
+## Web
+
+`web/plantilla.html` (los dos idiomas juntos, `[[English||Español]]`) y `web/estilo.css`; `python3 web/generar.py` la monta en `_web/`.
+La demostración es la interfaz real con `docs/demo/demo.js` en lugar de Rust. `web.yml` la publica en GitHub Pages al cambiar algo en main
+y al publicar una versión, con los enlaces de la última versión publicada. La tarjeta de Discord lleva ahí (`WEB` en `discord.rs`).

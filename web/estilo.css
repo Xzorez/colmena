@@ -1,0 +1,106 @@
+/* Same colours, square corners and thin borders as the app (Rosa Nocturna). */
+@font-face { font-family: "JetBrains Mono"; src: url(fuentes/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+@font-face { font-family: "Atkinson"; src: url(fuentes/atkinson.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --fondo: #0b0b10; --isla: #101016; --codigo: #08080c;
+  --texto: #dcdce4; --suave: #a4a4b6; --claro: #f2f2f8;
+  --rosa: #f5a3c7; --azul: #8fb4f5; --malva: #c9a3f5; --naranja: #f5b98a; --verde: #9fd8a4; --rojo: #f07a8c; --amarillo: #f2d38a;
+  --borde: #5a3f4e; --raya: #26262f;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+body { margin: 0; background: var(--fondo); color: var(--texto); font: 17px/1.6 "Atkinson", system-ui, sans-serif; }
+::selection { background: #33334a; }
+a { color: var(--rosa); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { color: var(--claro); }
+:focus-visible { outline: 2px solid var(--rosa); outline-offset: 3px; }
+img { max-width: 100%; height: auto; display: block; }
+h1, h2, h3, dt { font-family: var(--mono); color: var(--claro); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2rem, 4.6vw, 3.5rem); line-height: 1.12; letter-spacing: -0.035em; font-weight: 700; }
+h2 { font-size: clamp(1.45rem, 2.6vw, 2rem); line-height: 1.2; letter-spacing: -0.025em; font-weight: 700; }
+h3, dt { font-size: 1rem; line-height: 1.4; font-weight: 700; }
+p { margin: 0 0 1em; max-width: 62ch; }
+code { font-family: var(--mono); font-size: 0.86em; }
+.saltar { position: absolute; left: -999px; }
+.saltar:focus { left: 16px; top: 16px; background: var(--isla); padding: 8px 14px; z-index: 2; }
+
+.barra, main, footer { width: min(1180px, 100% - 40px); margin-inline: auto; }
+.barra { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 24px; padding: 20px 0; font: 500 14px/1.6 var(--mono); }
+.marca { display: flex; align-items: center; gap: 10px; color: var(--rosa); font-weight: 700; font-size: 17px; text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+nav a { color: var(--suave); text-decoration: none; padding: 4px 0; }
+nav a:hover { color: var(--rosa); }
+
+main > section { margin-top: 128px; }
+.intro { color: var(--suave); margin: 14px 0 36px; }
+main > .portada { margin-top: 56px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px 64px; align-items: end; }
+.portada .entrada p:last-child { margin: 0; }
+.acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.nota, figcaption { color: var(--suave); font-size: 15px; }
+.boton { display: inline-block; font: 700 15px/1.4 var(--mono); color: #1b0d14; background: var(--rosa); border: 0; padding: 12px 20px; text-decoration: none; cursor: pointer; white-space: nowrap; }
+.boton:hover { background: var(--claro); color: #1b0d14; }
+
+.ventana { margin: 56px 0 0; }
+.marco { position: relative; border: 1px solid var(--borde); background: var(--isla); aspect-ratio: 2 / 1; overflow: hidden; }
+.marco img { width: 100%; height: 100%; object-fit: cover; }
+/* The app is laid out for a wide window and shrunk to fit. */
+.marco iframe { width: 1560px; height: 780px; border: 0; display: block; transform-origin: 0 0; }
+.probar { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); box-shadow: 0 0 0 8px var(--isla); }
+figcaption { margin-top: 12px; }
+
+/* The history: every row draws its piece of the graph; dots sit at half the row, where the curves arrive. */
+.grafo { list-style: none; margin: 0; padding: 0; }
+.grafo li { position: relative; padding: 20px 0 20px 152px; min-height: 116px; display: flex; align-items: center; }
+.grafo p { margin: 4px 0 0; color: var(--suave); }
+.grafo .orden { font: 500 15px/1.5 var(--mono); color: var(--rosa); }
+.grafo svg { position: absolute; left: 0; top: 0; width: var(--ancho); height: 100%; }
+.grafo path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+path.m { stroke: var(--rosa); } path.a { stroke: var(--naranja); } path.b { stroke: var(--azul); } path.c { stroke: var(--malva); }
+path.fallo { stroke: var(--rojo); stroke-dasharray: 4 5; }
+path.punteada { stroke-dasharray: 4 5; }
+.grafo { --ancho: 120px; }
+.grafo i { position: absolute; left: calc(var(--ancho) * var(--n) / 120); top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; background: var(--fondo); border: 2px solid var(--rosa); }
+.grafo i.m { background: var(--rosa); }
+.grafo i.a { background: var(--naranja); border-color: var(--naranja); }
+.grafo i.b { background: var(--azul); border-color: var(--azul); }
+.grafo i.c { background: var(--malva); border-color: var(--malva); }
+.grafo i.ok { background: var(--verde); border-color: var(--verde); }
+.grafo i.mal { background: var(--rojo); border-color: var(--rojo); }
+
+dl { margin: 0; }
+dd { margin: 0; color: var(--suave); max-width: 62ch; }
+.agentes dl > div { display: grid; grid-template-columns: 220px 1fr; gap: 4px 24px; padding: 16px 0; border-top: 1px solid var(--raya); }
+.agentes dl > div:last-child { border-bottom: 1px solid var(--raya); }
+.pizarra { display: grid; grid-template-columns: 1fr 1.9fr; gap: 32px 56px; align-items: center; }
+.pizarra p { margin: 16px 0 0; color: var(--suave); }
+.pizarra img { border: 1px solid var(--borde); }
+.mas dl { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 56px; margin-top: 32px; }
+.mas dd { margin-top: 4px; }
+.aviso { border: 1px solid var(--amarillo); padding: 32px clamp(20px, 4vw, 48px); }
+.aviso h2 { color: var(--amarillo); margin-bottom: 16px; }
+.aviso p:last-child { margin: 0; }
+.aviso strong { color: var(--claro); }
+
+.paquetes { list-style: none; margin: 0 0 28px; padding: 0; border-bottom: 1px solid var(--raya); }
+.paquetes li { display: grid; grid-template-columns: 180px 230px minmax(0, 1fr); gap: 12px 24px; align-items: center; padding: 18px 0; border-top: 1px solid var(--raya); }
+.paquetes .boton { text-align: center; }
+.paquetes code { background: var(--codigo); padding: 11px 14px; overflow-x: auto; white-space: nowrap; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 32px; margin-top: 128px; padding: 28px 0 40px; border-top: 1px solid var(--raya); color: var(--suave); font-size: 15px; }
+footer p { margin: 0; }
+
+/* The app needs a wide window: on small screens only the picture is shown. */
+@media (max-width: 1040px) { .probar { display: none; } }
+@media (max-width: 820px) {
+  main > section { margin-top: 88px; }
+  main > .portada { margin-top: 32px; grid-template-columns: minmax(0, 1fr); }
+  .pizarra, .mas dl, .paquetes li { grid-template-columns: minmax(0, 1fr); }
+  .agentes dl > div { grid-template-columns: 1fr; }
+  .paquetes .boton { justify-self: start; }
+  .marco { aspect-ratio: 4 / 3; }
+  .marco img { object-position: left top; }
+  .grafo li { padding-left: 92px; }
+  .grafo { --ancho: 78px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

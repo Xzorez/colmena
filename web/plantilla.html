@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="[[en||es]]">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[[Colmena: a team of coding agents in one window||Colmena: un equipo de agentes de programación en una ventana]]</title>
+<meta name="description" content="[[Give Colmena a goal. It splits it into tasks, hands them to several coding agents and merges their work one by one, running your tests. Free, for Linux.||Dale un objetivo a Colmena. Lo divide en tareas, las reparte entre varios agentes de programación e integra su trabajo uno a uno, pasando tus pruebas. Libre y para Linux.]]">
+<meta name="theme-color" content="#0b0b10">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Colmena">
+<meta property="og:description" content="[[A team of coding agents in one window. Free, for Linux.||Un equipo de agentes de programación en una ventana. Libre y para Linux.]]">
+<meta property="og:url" content="{{WEB}}[[||es/]]">
+<meta property="og:image" content="{{WEB}}imagenes/equipo-[[en||es]].png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{WEB}}[[||es/]]">
+<link rel="alternate" hreflang="en" href="{{WEB}}">
+<link rel="alternate" hreflang="es" href="{{WEB}}es/">
+<link rel="icon" href="{{R}}colmena.svg">
+<link rel="preload" href="{{R}}fuentes/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{R}}estilo.css">
+<script>
+  // First visit to the English page with a Spanish browser: go to the Spanish one. The link at the top wins after that.
+  try {
+    const kept = localStorage.getItem("web.idioma");
+    if ("[[en||es]]" === "en" && (kept ? kept === "es" : /^es/i.test(navigator.language))) location.replace("es/" + location.hash);
+  } catch {}
+</script>
+</head>
+<body>
+<a class="saltar" href="#contenido">[[Skip to content||Saltar al contenido]]</a>
+<header class="barra">
+  <a class="marca" href="#"><img src="{{R}}colmena.svg" alt="" width="26" height="26">Colmena</a>
+  <nav aria-label="[[Main||Principal]]">
+    <a href="#como">[[How it works||Cómo funciona]]</a>
+    <a href="#descargar">[[Download||Descargar]]</a>
+    <a href="{{REPO}}">GitHub</a>
+    <a class="idioma" href="[[es/||../]]" lang="[[es||en]]" data-idioma="[[es||en]]">[[Español||English]]</a>
+  </nav>
+</header>
+
+<main id="contenido">
+<section class="portada">
+  <h1>[[A team of coding agents in one window||Un equipo de agentes de programación en una ventana]]</h1>
+  <div class="entrada">
+    <p>[[Write a goal. Colmena splits it into tasks, gives them to several agents working at the same time, and merges what they finish into your project, one by one, running your tests.||Escribe un objetivo. Colmena lo divide en tareas, las reparte entre varios agentes que trabajan a la vez e integra en tu proyecto lo que terminan, uno a uno, pasando tus pruebas.]]</p>
+    <p class="acciones"><a class="boton" href="#descargar">[[Download for Linux||Descargar para Linux]]</a> <a href="{{REPO}}">[[See the code||Ver el código]]</a></p>
+    <p class="nota">[[Version {{V}}, in its early days. Free software, GPL-3.0.||Versión {{V}}, en sus inicios. Software libre, GPL-3.0.]]</p>
+  </div>
+</section>
+
+<figure class="ventana" id="demo" data-src="{{R}}demo/index.html?l=[[en||es]]&amp;v=agentes">
+  <div class="marco"><img src="{{R}}imagenes/equipo-[[en||es]].png" width="1920" height="960" alt="[[Colmena with a task board, the terminals of two agents at work and the orchestrator chat||Colmena con el tablero de tareas, las terminales de dos agentes trabajando y el chat del orquestador]]">
+  <button type="button" class="boton probar">[[Try it here||Pruébala aquí]]</button></div>
+  <figcaption>[[A made-up recipe app. The interface is the real one; the agents are not running.||Una aplicación de recetas inventada. La interfaz es la de verdad; los agentes no están en marcha.]]</figcaption>
+</figure>
+
+<section id="como">
+  <h2>[[From a goal to your main branch||De un objetivo a tu rama principal]]</h2>
+  <p class="intro">[[Each agent works on its own git branch, in its own folder. This is what happens to a goal, seen as Colmena's history.||Cada agente trabaja en su propia rama de git, en su propia carpeta. Esto es lo que le pasa a un objetivo, visto como el historial de Colmena.]]</p>
+  <ol class="grafo">
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 50V100"/></svg><i class="m" style="--n:16"></i>
+      <div><h3>[[You write the goal||Escribes el objetivo]]</h3><p class="orden">[[Add a shopping list, search filters and four languages||Añade una lista de la compra, filtros de búsqueda y cuatro idiomas]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M16 50C44 50 44 70 44 100"/><path class="b" d="M16 50C72 50 72 70 72 100"/><path class="c" d="M16 50C100 50 100 70 100 100"/></svg><i class="m" style="--n:16"></i>
+      <div><h3>[[It becomes tasks||Se convierte en tareas]]</h3><p>[[With an order, a difficulty and the files each one touches. Two tasks that touch the same files never run at once.||Con un orden, una dificultad y los archivos que toca cada una. Dos tareas que tocan los mismos archivos nunca van a la vez.]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M44 0V100"/><path class="b" d="M72 0V100"/><path class="c" d="M100 0V100"/></svg><i class="a" style="--n:44"></i><i class="b" style="--n:72"></i><i class="c" style="--n:100"></i>
+      <div><h3>[[The agents work side by side||Los agentes trabajan a la vez]]</h3><p>[[The hard ones go to the agent you choose for that, the easy ones to a free model if you like. You can watch every terminal and type in it.||Las difíciles van al agente que elijas para eso; las fáciles, a un modelo gratuito si quieres. Puedes ver cada terminal y escribir en ella.]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M44 0C44 30 44 50 16 50"/><path class="b" d="M72 0V100"/><path class="c" d="M100 0V100"/></svg><i class="ok" style="--n:16"></i>
+      <div><h3>[[One is merged, the tests pass||Se integra una y pasan las pruebas]]</h3><p>[[Merges happen one at a time, on your computer, and your test command runs after each.||Las integraciones van de una en una, en tu ordenador, y tu orden de pruebas se ejecuta después de cada una.]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="b" d="M72 0V100"/><path class="b fallo" d="M72 0C72 30 72 50 16 50"/><path class="c" d="M100 0V100"/></svg><i class="mal" style="--n:16"></i>
+      <div><h3>[[Another breaks them||Otra las rompe]]</h3><p>[[Colmena undoes that merge and returns the task to its agent with the error, so your branch stays healthy.||Colmena deshace esa integración y devuelve la tarea a su agente con el error, así que tu rama sigue sana.]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="b" d="M72 0C72 30 72 50 16 50"/><path class="c" d="M100 0C100 30 100 50 16 50"/></svg><i class="ok" style="--n:16"></i>
+      <div><h3>[[Everything fits, and gets a final review||Todo encaja y pasa una revisión final]]</h3><p>[[One last agent looks at the whole result with fresh eyes.||Un último agente mira el resultado completo con ojos nuevos.]]</p></div></li>
+    <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m punteada" d="M16 0V50"/></svg><i class="tuyo" style="--n:16"></i>
+      <div><h3>[[The push is yours||El push es tuyo]]</h3><p>[[Colmena never pushes by itself.||Colmena nunca hace push por su cuenta.]]</p></div></li>
+  </ol>
+</section>
+
+<section class="agentes">
+  <h2>[[Bring the agents you already use||Trae los agentes que ya usas]]</h2>
+  <p class="intro">[[Colmena opens their command-line programs with your accounts. If one runs out of quota, its tasks move to another.||Colmena abre sus programas de terminal con tus cuentas. Si uno se queda sin cuota, sus tareas pasan a otro.]]</p>
+  <dl>
+    <div><dt>Claude Code</dt><dd>[[Plans the goals and runs the orchestrator chat. The one you need; the rest are optional.||Planifica los objetivos y lleva el chat del orquestador. Es el que necesitas; el resto son opcionales.]]</dd></div>
+    <div><dt>Codex</dt><dd>[[With your ChatGPT account.||Con tu cuenta de ChatGPT.]]</dd></div>
+    <div><dt>OpenCode</dt><dd>[[Has free models.||Tiene modelos gratuitos.]]</dd></div>
+    <div><dt>Kilo</dt><dd>[[Has free models, with a free account.||Tiene modelos gratuitos, con una cuenta gratuita.]]</dd></div>
+    <div><dt>Ollama</dt><dd>[[Models on your own computer, through OpenCode. Needs a graphics card with plenty of memory.||Modelos en tu propio ordenador, a través de OpenCode. Necesita una gráfica con bastante memoria.]]</dd></div>
+  </dl>
+</section>
+
+<section class="pizarra">
+  <div>
+    <h2>[[A whiteboard the agents can read||Una pizarra que los agentes pueden leer]]</h2>
+    <p>[[Put your ideas in notes, lists, sketches and links. The orchestrator reads them, and can lay out a diagram or a summary for you.||Pon tus ideas en notas, listas, bocetos y enlaces. El orquestador las lee, y puede montarte un esquema o un resumen.]]</p>
+  </div>
+  <img src="{{R}}imagenes/pizarra-[[en||es]].png" width="1500" height="720" loading="lazy" alt="[[Whiteboard with notes joined by arrows and a task list||Pizarra con notas unidas por flechas y una lista de tareas]]">
+</section>
+
+<section class="mas">
+  <h2>[[Also inside||También dentro]]</h2>
+  <dl>
+    <div><dt>[[Night shift||Turno de noche]]</dt><dd>[[Leave the team working with a budget and a time to stop, and read the report in the morning.||Deja al equipo trabajando con un presupuesto y una hora de fin, y lee el informe por la mañana.]]</dd></div>
+    <div><dt>[[Shared memory||Memoria común]]</dt><dd>[[What you decide about the project reaches every agent.||Lo que decides sobre el proyecto llega a todos los agentes.]]</dd></div>
+    <div><dt>[[Costs in view||Costes a la vista]]</dt><dd>[[Tokens, time and money, where the agent reports them.||Tokens, tiempo y dinero, cuando el agente los comunica.]]</dd></div>
+    <div><dt>[[For games, experimental||Para juegos, experimental]]</dt><dd>[[Screenshots of Godot projects, and images and 3D models made on your computer with ComfyUI.||Capturas de proyectos de Godot, e imágenes y modelos 3D hechos en tu ordenador con ComfyUI.]]</dd></div>
+  </dl>
+</section>
+
+<section class="aviso">
+  <h2>[[Read this before using it||Léelo antes de usarla]]</h2>
+  <p>[[The agents <strong>run commands on your computer without asking first</strong>. Their folders keep changes apart, but they are not a sandbox: an agent can read and change anything your user can.||Los agentes <strong>ejecutan órdenes en tu ordenador sin preguntar antes</strong>. Sus carpetas separan los cambios, pero no son un entorno aislado: un agente puede leer y cambiar todo lo que puede tu usuario.]]</p>
+  <p>[[Open only projects you trust, commit first, and use another user or a virtual machine for anything sensitive. Limits and costs are those of your own accounts.||Abre solo proyectos de confianza, haz commit antes y usa otro usuario o una máquina virtual para algo delicado. Los límites y los costes son los de tus cuentas.]]</p>
+</section>
+
+<section id="descargar">
+  <h2>[[Download||Descargar]]</h2>
+  <p class="intro">[[Linux, 64-bit. Each package is installed and opened on a clean system before it is published.||Linux, 64 bits. Cada paquete se instala y se abre en un sistema limpio antes de publicarlo.]]</p>
+  <ul class="paquetes">
+    <li><h3>Ubuntu, Debian</h3><a class="boton" href="{{BAJAR}}/Colmena_{{V}}_amd64.deb">[[Download .deb||Descargar .deb]]</a><code>sudo apt install ./Colmena_{{V}}_amd64.deb</code></li>
+    <li><h3>Fedora</h3><a class="boton" href="{{BAJAR}}/Colmena-{{V}}-1.x86_64.rpm">[[Download .rpm||Descargar .rpm]]</a><code>sudo dnf install ./Colmena-{{V}}-1.x86_64.rpm</code></li>
+    <li><h3>[[Others||Otras]]</h3><a class="boton" href="{{BAJAR}}/Colmena_{{V}}_amd64.AppImage">[[Download AppImage||Descargar AppImage]]</a><code>chmod +x Colmena_{{V}}_amd64.AppImage</code></li>
+  </ul>
+  <p>[[The first time you open it, Colmena tells you which agents are missing and how to install them. The AppImage needs <code>git</code> and <code>python3</code> on your system.||La primera vez que la abras, Colmena te dirá qué agentes faltan y cómo instalarlos. El AppImage necesita <code>git</code> y <code>python3</code> en tu sistema.]] <a href="{{REPO}}/releases">[[All versions||Todas las versiones]]</a></p>
+</section>
+</main>
+
+<footer>
+  <p>[[A personal project by||Un proyecto personal de]] <a href="https://github.com/Xzorez">Xzorez</a>, [[unrelated to the makers of the agents it uses. ||sin relación con los creadores de los agentes que usa. ]]<a href="{{REPO}}/blob/main/LICENSE">GPL-3.0</a></p>
+  <p><a href="{{REPO}}/issues">[[Report a problem||Avisar de un problema]]</a></p>
+</footer>
+<script>
+  document.querySelector("[data-idioma]").addEventListener("click", (e) => { try { localStorage.setItem("web.idioma", e.currentTarget.dataset.idioma); } catch {} });
+  document.querySelector(".probar").addEventListener("click", (e) => {
+    const demo = document.getElementById("demo");
+    const f = document.createElement("iframe");
+    f.src = demo.dataset.src;
+    f.title = "[[Colmena demo||Demostración de Colmena]]";
+    const marco = demo.querySelector(".marco");
+    new ResizeObserver(() => { f.style.transform = `scale(${marco.clientWidth / 1560})`; }).observe(marco);
+    marco.replaceChildren(f);
+    f.focus();
+  });
+</script>
+</body>
+</html>

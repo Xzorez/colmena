@@ -1,0 +1,31 @@
+# Publica la web (GitHub Pages). Los enlaces de descarga apuntan a la última versión publicada.
+name: Web
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: ["web/**", "src/**", "docs/demo/**", "docs/imagenes/**", ".github/workflows/web.yml"]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: { group: web, cancel-in-progress: true }
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    environment: { name: github-pages, url: "${{ steps.publicar.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: python3 web/generar.py "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v4
+        with: { path: _web }
+      - id: publicar
+        uses: actions/deploy-pages@v4

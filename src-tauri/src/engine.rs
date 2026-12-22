@@ -2005,11 +2005,18 @@ Colmena will not use {name} for {hours} h.",
         let main = git::current_branch(project).unwrap_or_else(|| "HEAD".into());
         let msg = format!("colmena: {} ({})", task.title, task.branch());
 
-        let merged = git(project, &["merge", "--no-ff", "--no-edit", "-m", &msg, &task.branch()]);
+        let merge = || git(project, &["merge", "--no-ff", "--no-edit", "-m", &msg, &task.branch()]);
+        let merged = merge().or_else(|err| {
+            if !blocked_by_local_files(&err) {
+                return Err(err);
+            }
+            git::with_duplicates_aside(project, &task.branch(), merge).unwrap_or(Err(err))
+        });
         if let Err(err) = merged.and_then(|_| Ok(())).or_else(|err| resolve_ignored_conflicts(project, &msg).map_err(|_| err)) {
             let _ = git(project, &["merge", "--abort"]);
+            let blocked = blocked_by_local_files(&err);
             let err = format!("{err:#}");
-            if err.contains("would be overwritten") || err.contains("sobrescrit") {
+            if blocked {
                 let mut i = self.lock();
                 i.landing = None;
                 i.set_status(id, Status::Delivered, crate::idioma::tr("Esperando a que tu copia de trabajo esté limpia", "Waiting for your working copy to be clean"));
@@ -2523,6 +2530,12 @@ pub fn last_project_file(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     fs::create_dir_all(&dir).ok()?;
     Some(dir.join("last_project"))
+}
+
+/// Git refused to merge because it would overwrite files of the working copy.
+fn blocked_by_local_files(err: &anyhow::Error) -> bool {
+    let err = format!("{err:#}");
+    err.contains("would be overwritten") || err.contains("sobrescrit")
 }
 
 /// A merge stopped on conflicts only in files the project ignores (build caches that were

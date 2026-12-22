@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Public id of the "Colmena" application in Discord's developer portal (not a secret).
 /// Empty: the feature stays off. COLMENA_DISCORD_ID overrides it for testing.
-const APP_ID: &str = "";
+const APP_ID: &str = "1585036431527518308";
 /// Discord accepts 5 updates every 20 s.
 const EVERY: Duration = Duration::from_secs(5);
 const HANDSHAKE: u32 = 0;

@@ -6,6 +6,8 @@ A team of coding agents in one window. You give Colmena a goal; it splits the go
 
 > **Status: early.** Linux only. The interface is in English and Spanish.
 
+![The team at work: task board, two agents and the orchestrator chat](docs/imagenes/equipo-en.png)
+
 ## Read this before using it
 
 Colmena starts coding agents that **run commands on your computer without asking you first**. A git worktree keeps their changes apart, but it is **not a sandbox**: an agent can read and change anything your user can.
@@ -25,6 +27,8 @@ Colmena itself never pushes.
 - Memory shared by all agents, a night shift with budget and end time, and a final review.
 - A whiteboard for ideas, which agents can read and fill in.
 - Optional: screenshots of Godot games (needs `gamescope`) and local images and 3D models (needs ComfyUI and specific models; experimental).
+
+![The whiteboard](docs/imagenes/pizarra-en.png)
 
 ## Requirements
 

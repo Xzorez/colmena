@@ -213,7 +213,7 @@ export function onSnapshot(fn: (s: Snapshot) => void) {
 }
 
 /** Terminal id of the always-open orchestrator chat. */
-export const CHAT = tr("orquestador");
+export const CHAT = "orquestador"; // an id, never translated
 
 export const AGENTS: Record<string, string> = {
   claude: "Claude Code",

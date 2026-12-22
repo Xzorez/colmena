@@ -6,6 +6,8 @@ Un equipo de agentes de programación en una ventana. Le das un objetivo a Colme
 
 > **Estado: en sus inicios.** Solo Linux. Interfaz en español e inglés.
 
+![El equipo trabajando: tablero de tareas, dos agentes y el chat del orquestador](docs/imagenes/equipo-es.png)
+
 ## Léelo antes de usarla
 
 Colmena abre agentes que **ejecutan órdenes en tu ordenador sin preguntarte antes**. Un worktree de git separa sus cambios, pero **no es un entorno aislado**: un agente puede leer y cambiar todo lo que puede tu usuario.
@@ -25,6 +27,8 @@ Colmena nunca hace push por sí misma.
 - Memoria común, turno de noche con presupuesto y hora de fin, y revisión final.
 - Pizarra para ideas, que los agentes pueden leer y rellenar.
 - Opcional: capturas de juegos de Godot (necesita `gamescope`) e imágenes y modelos 3D locales (necesita ComfyUI y modelos concretos; experimental).
+
+![La pizarra](docs/imagenes/pizarra-es.png)
 
 ## Requisitos
 

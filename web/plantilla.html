@@ -40,50 +40,101 @@
 
 <main id="contenido">
 <section class="portada">
-  <h1>[[A team of coding agents in one window||Un equipo de agentes de programación en una ventana]]</h1>
-  <div class="entrada">
-    <p>[[Write a goal. Colmena splits it into tasks, gives them to several agents working at the same time, and merges what they finish into your project, one by one, running your tests.||Escribe un objetivo. Colmena lo divide en tareas, las reparte entre varios agentes que trabajan a la vez e integra en tu proyecto lo que terminan, uno a uno, pasando tus pruebas.]]</p>
+  <canvas id="panal" aria-hidden="true"></canvas>
+  <div class="dentro">
+    <h1>[[Give it a goal. The hive builds it.||Dale un objetivo. La colmena lo construye.]]</h1>
+    <p class="lema">[[Colmena is a team of coding agents in one window: it splits your goal into tasks, works on them at the same time and merges them one by one, running your tests.||Colmena es un equipo de agentes de programación en una ventana: divide tu objetivo en tareas, las hace a la vez y las integra una a una, pasando tus pruebas.]]</p>
+    <div class="elegir" role="group" aria-labelledby="que-hacer">
+      <p id="que-hacer">[[Hand it one:||Dale uno:]]</p>
+    </div>
+    <p class="marcha" id="marcha"></p>
     <p class="acciones"><a class="boton" href="#descargar">[[Download for Linux||Descargar para Linux]]</a> <a href="{{REPO}}">[[See the code||Ver el código]]</a></p>
-    <p class="nota">[[Version {{V}}, in its early days. Free software, GPL-3.0.||Versión {{V}}, en sus inicios. Software libre, GPL-3.0.]]</p>
   </div>
 </section>
 
-<figure class="ventana" id="demo" data-src="{{R}}demo/index.html?l=[[en||es]]&amp;v=agentes">
-  <div class="marco"><img src="{{R}}imagenes/equipo-[[en||es]].png" width="1920" height="960" alt="[[Colmena with a task board, the terminals of two agents at work and the orchestrator chat||Colmena con el tablero de tareas, las terminales de dos agentes trabajando y el chat del orquestador]]">
-  <button type="button" class="boton probar">[[Try it here||Pruébala aquí]]</button></div>
-  <figcaption>[[A made-up recipe app. The interface is the real one; the agents are not running.||Una aplicación de recetas inventada. La interfaz es la de verdad; los agentes no están en marcha.]]</figcaption>
-</figure>
+<section class="envivo" id="demo">
+  <div class="titulo">
+    <h2>[[Now, the real window||Ahora, la ventana de verdad]]</h2>
+    <p class="solo-movil">[[This is how it looks at work. Open this page on a computer and you can use it right here.||Así se ve trabajando. Abre esta página en un ordenador y podrás usarla aquí mismo.]]</p>
+    <p class="solo-ancha">[[This is Colmena's own interface, running in your browser with a pretend team. Open a terminal, move the whiteboard, write another goal.||Esta es la propia interfaz de Colmena, funcionando en tu navegador con un equipo de mentira. Abre una terminal, mueve la pizarra, escribe otro objetivo.]]</p>
+  </div>
+  <div class="marco" data-demo="{{R}}demo/index.html?l=[[en||es]]&amp;v=agentes&amp;vivo="><img src="{{R}}imagenes/equipo-[[en||es]].png" width="1920" height="960" loading="lazy" alt="[[Colmena with a task board, the terminals of two agents at work and the orchestrator chat||Colmena con el tablero de tareas, las terminales de dos agentes trabajando y el chat del orquestador]]"></div>
+</section>
 
-<section id="como">
-  <h2>[[From a goal to your main branch||De un objetivo a tu rama principal]]</h2>
-  <p class="intro">[[Each agent works on its own git branch, in its own folder. This is what happens to a goal, seen as Colmena's history.||Cada agente trabaja en su propia rama de git, en su propia carpeta. Esto es lo que le pasa a un objetivo, visto como el historial de Colmena.]]</p>
+<section class="recorrido" id="como">
+  <h2>[[Many hands, one clean branch||Muchas manos, una rama limpia]]</h2>
+  <p class="intro">[[Each agent has its own git branch and its own folder. Follow the work of one goal.||Cada agente tiene su propia rama de git y su propia carpeta. Sigue el trabajo de un objetivo.]]</p>
   <ol class="grafo">
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 50V100"/></svg><i class="m" style="--n:16"></i>
-      <div><h3>[[You write the goal||Escribes el objetivo]]</h3><p class="orden">[[Add a shopping list, search filters and four languages||Añade una lista de la compra, filtros de búsqueda y cuatro idiomas]]</p></div></li>
+      <div class="paso"><h3>[[You say what you want||Dices lo que quieres]]</h3><p>[[In your own words. The orchestrator reads the project before deciding anything.||Con tus palabras. El orquestador lee el proyecto antes de decidir nada.]]</p></div>
+      <div class="pieza escribe" aria-hidden="true"><p>[[Add a shopping list, search filters and four languages||Añade una lista de la compra, filtros de búsqueda y cuatro idiomas]]</p><b>[[Hand out||Repartir]]</b></div></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M16 50C44 50 44 70 44 100"/><path class="b" d="M16 50C72 50 72 70 72 100"/><path class="c" d="M16 50C100 50 100 70 100 100"/></svg><i class="m" style="--n:16"></i>
-      <div><h3>[[It becomes tasks||Se convierte en tareas]]</h3><p>[[With an order, a difficulty and the files each one touches. Two tasks that touch the same files never run at once.||Con un orden, una dificultad y los archivos que toca cada una. Dos tareas que tocan los mismos archivos nunca van a la vez.]]</p></div></li>
+      <div class="paso"><h3>[[It becomes tasks||Se convierte en tareas]]</h3><p>[[With an order and a difficulty. Two tasks that touch the same files never run at once.||Con un orden y una dificultad. Dos tareas que tocan los mismos archivos nunca van a la vez.]]</p></div>
+      <div class="pieza tarjetas" aria-hidden="true"><p class="a"><b>[[Shopping list||Lista de la compra]]</b><span>[[Hard||Difícil]]</span><code>src/shopping/</code></p><p class="b"><b>[[Search filters||Filtros de búsqueda]]</b><span>[[Medium||Media]]</span><code>src/search/</code></p><p class="c"><b>[[Text catalog||Catálogo de textos]]</b><span>[[Easy||Fácil]]</span><code>src/i18n/</code></p></div></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M44 0V100"/><path class="b" d="M72 0V100"/><path class="c" d="M100 0V100"/></svg><i class="a" style="--n:44"></i><i class="b" style="--n:72"></i><i class="c" style="--n:100"></i>
-      <div><h3>[[The agents work side by side||Los agentes trabajan a la vez]]</h3><p>[[The hard ones go to the agent you choose for that, the easy ones to a free model if you like. You can watch every terminal and type in it.||Las difíciles van al agente que elijas para eso; las fáciles, a un modelo gratuito si quieres. Puedes ver cada terminal y escribir en ella.]]</p></div></li>
+      <div class="paso"><h3>[[Everyone works at once||Todos trabajan a la vez]]</h3><p>[[The hard ones go to the agent you trust most, the easy ones to a free model if you like. You can read every terminal, and type in it.||Las difíciles van al agente en quien más confías; las fáciles, a un modelo gratuito si quieres. Puedes leer cada terminal, y escribir en ella.]]</p></div>
+      <div class="pieza terminales" aria-hidden="true"><pre class="a">+ if (same)
++   same.amount +=
++     next.amount</pre><pre class="b">+ rules.every(
++   f =&gt; f(recipe)
++ )</pre><pre class="c">+ texts[lang][key]
++   ?? key</pre></div></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="a" d="M44 0C44 30 44 50 16 50"/><path class="b" d="M72 0V100"/><path class="c" d="M100 0V100"/></svg><i class="ok" style="--n:16"></i>
-      <div><h3>[[One is merged, the tests pass||Se integra una y pasan las pruebas]]</h3><p>[[Merges happen one at a time, on your computer, and your test command runs after each.||Las integraciones van de una en una, en tu ordenador, y tu orden de pruebas se ejecuta después de cada una.]]</p></div></li>
+      <div class="paso"><h3>[[One is merged and tested||Se integra una y se prueba]]</h3><p>[[One at a time, on your computer. Your test command runs after each.||De una en una, en tu ordenador. Tu orden de pruebas se ejecuta después de cada una.]]</p></div>
+      <pre class="pieza salida" aria-hidden="true">$ npm test
+<span class="bien">✓ adds amounts of the same ingredient
+✓ keeps different units apart
+✓ 42 passed</span></pre></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="b" d="M72 0V100"/><path class="b fallo" d="M72 0C72 30 72 50 16 50"/><path class="c" d="M100 0V100"/></svg><i class="mal" style="--n:16"></i>
-      <div><h3>[[Another breaks them||Otra las rompe]]</h3><p>[[Colmena undoes that merge and returns the task to its agent with the error, so your branch stays healthy.||Colmena deshace esa integración y devuelve la tarea a su agente con el error, así que tu rama sigue sana.]]</p></div></li>
+      <div class="paso"><h3>[[Another breaks something||Otra rompe algo]]</h3><p>[[The merge is undone and the task goes back to its agent with the error. Your branch never stays broken.||La integración se deshace y la tarea vuelve a su agente con el error. Tu rama nunca se queda rota.]]</p></div>
+      <pre class="pieza salida" aria-hidden="true">$ npm test
+<span class="malo">✗ combines two filters</span>
+[[merge undone, back to Codex||integración deshecha, vuelve a Codex]]
+[[attempt 2 of 3||intento 2 de 3]]</pre></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m" d="M16 0V100"/><path class="b" d="M72 0C72 30 72 50 16 50"/><path class="c" d="M100 0C100 30 100 50 16 50"/></svg><i class="ok" style="--n:16"></i>
-      <div><h3>[[Everything fits, and gets a final review||Todo encaja y pasa una revisión final]]</h3><p>[[One last agent looks at the whole result with fresh eyes.||Un último agente mira el resultado completo con ojos nuevos.]]</p></div></li>
+      <div class="paso"><h3>[[Fresh eyes at the end||Ojos nuevos al final]]</h3><p>[[When everything is in, one more agent reviews the whole result and fixes what does not fit.||Cuando está todo, un agente más revisa el resultado completo y arregla lo que no encaje.]]</p></div>
+      <pre class="pieza salida" aria-hidden="true"><span class="bien">✓ Shopping list
+✓ Search filters
+✓ Text catalog
+✓ Final review</span></pre></li>
     <li><svg viewBox="0 0 120 100" preserveAspectRatio="none" aria-hidden="true"><path class="m punteada" d="M16 0V50"/></svg><i class="tuyo" style="--n:16"></i>
-      <div><h3>[[The push is yours||El push es tuyo]]</h3><p>[[Colmena never pushes by itself.||Colmena nunca hace push por su cuenta.]]</p></div></li>
+      <div class="paso"><h3>[[The push is yours||El push es tuyo]]</h3><p>[[Colmena never pushes by itself.||Colmena nunca hace push por su cuenta.]]</p></div>
+      <pre class="pieza salida" aria-hidden="true">$ git push<span class="cursor"></span></pre></li>
   </ol>
+</section>
+
+<section class="noche" id="noche">
+  <div class="cielo">
+    <div class="alba" aria-hidden="true"></div>
+    <div class="dentro">
+      <div>
+        <h2>[[Goodnight. The hive stays up.||Buenas noches. La colmena sigue.]]</h2>
+        <p>[[Leave a list of goals, a budget and a time to stop. In the morning there is a report waiting.||Deja una lista de objetivos, un presupuesto y una hora de fin. Por la mañana te espera un informe.]]</p>
+      </div>
+      <p class="reloj" aria-hidden="true">07:30</p>
+      <ol class="sucesos">
+        <li data-h="23.2"><time>23:12</time> [[Goal 1 split into 5 tasks||Objetivo 1 dividido en 5 tareas]]</li>
+        <li data-h="24.9"><time>00:54</time> [[3 merged, 1 returned with an error||3 integradas, 1 devuelta con un error]]</li>
+        <li data-h="26.3"><time>02:18</time> [[An agent runs out of quota: its task moves to another||Un agente se queda sin cuota: su tarea pasa a otro]]</li>
+        <li data-h="28.1"><time>04:06</time> [[Goal 1 finished. Goal 2 starts||Objetivo 1 terminado. Empieza el 2]]</li>
+        <li data-h="30.6"><time>06:36</time> [[Goal 2 finished||Objetivo 2 terminado]]</li>
+        <li data-h="31.3"><time>07:18</time> [[Your report is ready||Tu informe está listo]]</li>
+      </ol>
+      <p class="gasto"><span>[[Budget||Presupuesto]]</span><span class="barra-gasto" aria-hidden="true"><i></i></span><span class="cifra" aria-hidden="true">$3.40 / $5</span></p>
+      <p class="nota">[[An example night.||Una noche de ejemplo.]]</p>
+    </div>
+  </div>
 </section>
 
 <section class="agentes">
   <h2>[[Bring the agents you already use||Trae los agentes que ya usas]]</h2>
   <p class="intro">[[Colmena opens their command-line programs with your accounts. If one runs out of quota, its tasks move to another.||Colmena abre sus programas de terminal con tus cuentas. Si uno se queda sin cuota, sus tareas pasan a otro.]]</p>
   <dl>
-    <div><dt>Claude Code</dt><dd>[[Plans the goals and runs the orchestrator chat. The one you need; the rest are optional.||Planifica los objetivos y lleva el chat del orquestador. Es el que necesitas; el resto son opcionales.]]</dd></div>
-    <div><dt>Codex</dt><dd>[[With your ChatGPT account.||Con tu cuenta de ChatGPT.]]</dd></div>
-    <div><dt>OpenCode</dt><dd>[[Has free models.||Tiene modelos gratuitos.]]</dd></div>
-    <div><dt>Kilo</dt><dd>[[Has free models, with a free account.||Tiene modelos gratuitos, con una cuenta gratuita.]]</dd></div>
-    <div><dt>Ollama</dt><dd>[[Models on your own computer, through OpenCode. Needs a graphics card with plenty of memory.||Modelos en tu propio ordenador, a través de OpenCode. Necesita una gráfica con bastante memoria.]]</dd></div>
+    <div class="claude"><dt>Claude Code</dt><dd>[[Plans the goals and runs the orchestrator chat. The one you need; the rest are optional.||Planifica los objetivos y lleva el chat del orquestador. Es el que necesitas; el resto son opcionales.]]</dd></div>
+    <div class="codex"><dt>Codex</dt><dd>[[With your ChatGPT account.||Con tu cuenta de ChatGPT.]]</dd></div>
+    <div class="opencode"><dt>OpenCode</dt><dd>[[Has free models.||Tiene modelos gratuitos.]]</dd></div>
+    <div class="kilo"><dt>Kilo</dt><dd>[[Has free models, with a free account.||Tiene modelos gratuitos, con una cuenta gratuita.]]</dd></div>
+    <div class="ollama"><dt>Ollama</dt><dd>[[Models on your own computer, through OpenCode. Needs a graphics card with plenty of memory.||Modelos en tu propio ordenador, a través de OpenCode. Necesita una gráfica con bastante memoria.]]</dd></div>
   </dl>
 </section>
 
@@ -92,14 +143,14 @@
     <h2>[[A whiteboard the agents can read||Una pizarra que los agentes pueden leer]]</h2>
     <p>[[Put your ideas in notes, lists, sketches and links. The orchestrator reads them, and can lay out a diagram or a summary for you.||Pon tus ideas en notas, listas, bocetos y enlaces. El orquestador las lee, y puede montarte un esquema o un resumen.]]</p>
   </div>
-  <img src="{{R}}imagenes/pizarra-[[en||es]].png" width="1500" height="720" loading="lazy" alt="[[Whiteboard with notes joined by arrows and a task list||Pizarra con notas unidas por flechas y una lista de tareas]]">
+  <div class="marco" data-pizarra="{{R}}demo/index.html?l=[[en||es]]&amp;v=pizarra"><img src="{{R}}imagenes/pizarra-[[en||es]].png" width="1500" height="720" loading="lazy" alt="[[Whiteboard with notes joined by arrows and a task list||Pizarra con notas unidas por flechas y una lista de tareas]]"><button type="button" class="boton probar">[[Move things around||Mueve las cosas]]</button></div>
 </section>
 
 <section class="mas">
   <h2>[[Also inside||También dentro]]</h2>
   <dl>
-    <div><dt>[[Night shift||Turno de noche]]</dt><dd>[[Leave the team working with a budget and a time to stop, and read the report in the morning.||Deja al equipo trabajando con un presupuesto y una hora de fin, y lee el informe por la mañana.]]</dd></div>
     <div><dt>[[Shared memory||Memoria común]]</dt><dd>[[What you decide about the project reaches every agent.||Lo que decides sobre el proyecto llega a todos los agentes.]]</dd></div>
+    <div><dt>[[Desktop and Discord||Escritorio y Discord]]</dt><dd>[[It tells you when it needs you, and your Discord friends can see your team at work. You can turn both off.||Te avisa cuando te necesita, y en Discord se ve a tu equipo trabajando. Puedes apagar las dos cosas.]]</dd></div>
     <div><dt>[[Costs in view||Costes a la vista]]</dt><dd>[[Tokens, time and money, where the agent reports them.||Tokens, tiempo y dinero, cuando el agente los comunica.]]</dd></div>
     <div><dt>[[For games, experimental||Para juegos, experimental]]</dt><dd>[[Screenshots of Godot projects, and images and 3D models made on your computer with ComfyUI.||Capturas de proyectos de Godot, e imágenes y modelos 3D hechos en tu ordenador con ComfyUI.]]</dd></div>
   </dl>
@@ -112,8 +163,8 @@
 </section>
 
 <section id="descargar">
-  <h2>[[Download||Descargar]]</h2>
-  <p class="intro">[[Linux, 64-bit. Each package is installed and opened on a clean system before it is published.||Linux, 64 bits. Cada paquete se instala y se abre en un sistema limpio antes de publicarlo.]]</p>
+  <h2>[[Put it to work on your project||Ponla a trabajar en tu proyecto]]</h2>
+  <p class="intro">[[Version {{V}}, in its early days. Linux, 64-bit. Each package is installed and opened on a clean system before it is published.||Versión {{V}}, en sus inicios. Linux, 64 bits. Cada paquete se instala y se abre en un sistema limpio antes de publicarlo.]]</p>
   <ul class="paquetes">
     <li><h3>Ubuntu, Debian</h3><a class="boton" href="{{BAJAR}}/Colmena_{{V}}_amd64.deb">[[Download .deb||Descargar .deb]]</a><code>sudo apt install ./Colmena_{{V}}_amd64.deb</code></li>
     <li><h3>Fedora</h3><a class="boton" href="{{BAJAR}}/Colmena-{{V}}-1.x86_64.rpm">[[Download .rpm||Descargar .rpm]]</a><code>sudo dnf install ./Colmena-{{V}}-1.x86_64.rpm</code></li>
@@ -127,18 +178,7 @@
   <p>[[A personal project by||Un proyecto personal de]] <a href="https://github.com/Xzorez">Xzorez</a>, [[unrelated to the makers of the agents it uses. ||sin relación con los creadores de los agentes que usa. ]]<a href="{{REPO}}/blob/main/LICENSE">GPL-3.0</a></p>
   <p><a href="{{REPO}}/issues">[[Report a problem||Avisar de un problema]]</a></p>
 </footer>
-<script>
-  document.querySelector("[data-idioma]").addEventListener("click", (e) => { try { localStorage.setItem("web.idioma", e.currentTarget.dataset.idioma); } catch {} });
-  document.querySelector(".probar").addEventListener("click", (e) => {
-    const demo = document.getElementById("demo");
-    const f = document.createElement("iframe");
-    f.src = demo.dataset.src;
-    f.title = "[[Colmena demo||Demostración de Colmena]]";
-    const marco = demo.querySelector(".marco");
-    new ResizeObserver(() => { f.style.transform = `scale(${marco.clientWidth / 1560})`; }).observe(marco);
-    marco.replaceChildren(f);
-    f.focus();
-  });
-</script>
+<script src="{{R}}demo/objetivos.js"></script>
+<script src="{{R}}web.js"></script>
 </body>
 </html>

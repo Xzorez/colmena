@@ -20,11 +20,13 @@ version = (sys.argv[1] if len(sys.argv) > 1 else json.loads((RAIZ / "package.jso
 shutil.rmtree(SALIDA, ignore_errors=True)
 subprocess.run(["npx", "vite", "build", "--base=./", f"--outDir={SALIDA / 'demo'}", "--emptyOutDir"], cwd=RAIZ, check=True)
 demo = SALIDA / "demo/index.html"
-demo.write_text(demo.read_text().replace("<head>", '<head><script src="./demo.js"></script>', 1))
-shutil.copy(RAIZ / "docs/demo/demo.js", SALIDA / "demo")
+demo.write_text(demo.read_text().replace("<head>", '<head><script src="./objetivos.js"></script><script src="./demo.js"></script>', 1))
+for archivo in ("objetivos.js", "demo.js"):
+    shutil.copy(RAIZ / "docs/demo" / archivo, SALIDA / "demo")
 shutil.copytree(RAIZ / "docs/imagenes", SALIDA / "imagenes")
 shutil.copytree(RAIZ / "web/fuentes", SALIDA / "fuentes")
 shutil.copy(RAIZ / "web/estilo.css", SALIDA)
+shutil.copy(RAIZ / "web/web.js", SALIDA)
 shutil.copy(RAIZ / "public/colmena.svg", SALIDA)
 
 plantilla = (RAIZ / "web/plantilla.html").read_text()

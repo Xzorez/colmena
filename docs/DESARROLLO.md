@@ -104,3 +104,5 @@ y lo imprescindible (`system_check`: git y python3). No deja abrir un proyecto s
 `web/plantilla.html` (los dos idiomas juntos, `[[English||Español]]`) y `web/estilo.css`; `python3 web/generar.py` la monta en `_web/`.
 La demostración es la interfaz real con `docs/demo/demo.js` en lugar de Rust. `web.yml` la publica en GitHub Pages al cambiar algo en main
 y al publicar una versión, con los enlaces de la última versión publicada. La tarjeta de Discord lleva ahí (`WEB` en `discord.rs`).
+`web/web.js` mueve el panal de la portada, el recorrido y la noche; el panal y la demostración (`demo.js` con `?vivo=N`, un equipo simulado
+sobre la interfaz real) usan los mismos objetivos de `docs/demo/objetivos.js`. Con movimiento reducido o sin JavaScript se ve todo terminado.
